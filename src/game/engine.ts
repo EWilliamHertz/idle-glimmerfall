@@ -1,7 +1,8 @@
 import { getAllAwkCards } from '../utils/blobAssets';
 import { CONSTELLATION_NODES, STORY_CHAPTERS } from './catalog/chapters';
 import { ENTITIES, ENTITIES_BY_ID } from './catalog/entities';
-import { FLASHES_BY_ID, RELICS_BY_ID, RITES_BY_ID } from './catalog/loadout';
+import { FACTION_ORDER } from './catalog/factions';
+import { FACTION_ABILITIES, RELICS, RELICS_BY_ID } from './catalog/loadout';
 import { SKILLS_BY_ID } from './catalog/skills';
 import { MYTHIC_CRYPTS, OUTPOST_OPPONENTS, WORLD_ZONES, WORLD_ZONES_BY_ID } from './catalog/worldAtlas';
 import {
@@ -25,15 +26,18 @@ import type {
   ActiveEnemyState,
   CombatLogEntry,
   DailyBountyState,
+  FactionId,
   FloatingCombatText,
   GameState,
   MaterialId,
   OfflineSummary,
+  PackPullResult,
   SkillId,
 } from '../types/game';
 
 export const TICK_MS = 100;
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
+export const WAVES_PER_PACK = 5;
 
 function deterministicRoll(seedA: number, seedB: number): number {
   const x = Math.sin(seedA * 12.9898 + seedB * 78.233) * 43758.5453;
@@ -90,7 +94,10 @@ export function spawnEnemyForZoneWave(zoneId: string, wave: number): ActiveEnemy
   const isBoss = wave >= 10;
   const waveScale = Math.pow(1.13, Math.max(0, wave - 1)) * (isBoss ? 2.6 : 1);
   const maxHp = Math.max(25, Math.round(zone.baseEnemyHp * waveScale));
-  const atk = Math.max(3, Math.round(zone.baseEnemyAtk * (isBoss ? 1.55 : 1) * Math.pow(1.08, wave - 1)));
+  const atk = Math.max(
+    3,
+    Math.round(zone.baseEnemyAtk * (isBoss ? 1.55 : 1) * Math.pow(1.08, wave - 1))
+  );
   const enemyName = isBoss
     ? zone.bossName
     : zone.enemyNames[(wave - 1) % zone.enemyNames.length];
@@ -137,7 +144,6 @@ export function buildSquadCombatUnits(state: GameState): ActiveCombatUnit[] {
 export function computeAlliedNexusMaxHp(state: GameState): number {
   const combatLvl = state.skills.combat_mastery.level;
   const shrineBonus = state.sanctuaryShrineLevel * 15;
-  // Canonical 30-HP Nexus Monolith base, scaling with Combat Mastery & Sanctuary Shrines
   return 30 + (combatLvl - 1) * 8 + shrineBonus;
 }
 
@@ -170,12 +176,13 @@ export function createInitialGameState(nowMs = Date.now()): GameState {
     lastSavedAtMs: nowMs,
     totalPlayTimeMs: 0,
 
-    glimmer: 120,
-    lifetimeGlimmer: 120,
+    glimmer: 130,
+    lifetimeGlimmer: 130,
     astralShards: 0,
     lifetimeAstralShards: 0,
     convergenceCount: 0,
     awakeningPacks: 1,
+    wavesSinceLastPack: 0,
     siegeHonor: 0,
 
     glimmerNodeLevel: 1,
@@ -185,22 +192,16 @@ export function createInitialGameState(nowMs = Date.now()): GameState {
     squadSlots: ['solari_vanguard', null, null, null],
     equippedRelics: [null, null],
     sanctuaryRelicId: null,
-    equippedRiteId: 'soul_drain',
-    equippedFlashId: 'flare_strike',
 
     ownedEntities: {
-      solari_vanguard: { id: 'solari_vanguard', level: 1, stars: 1, shards: 0 },
+      solari_vanguard: { id: 'solari_vanguard', level: 1, stars: 1, shards: 0, duplicates: 0 },
     },
     ownedRelics: {
       radiant_shield: 1,
     },
-    unlockedRites: ['soul_drain'],
-    unlockedFlashes: ['flare_strike'],
     collectedAwkCards: {
       AWK_001: 1,
       AWK_006: 1,
-      AWK_008: 1,
-      AWK_176: 1,
     },
     unlockedTuckboxes: ['awk_first_edition_solari'],
 
@@ -223,12 +224,13 @@ export function createInitialGameState(nowMs = Date.now()): GameState {
     nexusHp: 30,
     nexusMaxHp: 30,
     nexusShield: 5,
-    solarCharge: 0,
-    zenithRemainingMs: 0,
-    voidHarvestStacks: 0,
     overwhelmCarryDamage: 0,
-    riteCooldownRemainingMs: 0,
-    flashCooldownRemainingMs: 0,
+    factionAbilityCooldowns: {
+      Solari: 0,
+      Umbri: 0,
+      Terra: 0,
+      Aether: 0,
+    },
     combatUnits: [],
     activeEnemy: spawnEnemyForZoneWave('sanctuary_haven', 1),
     activeKeystone: null,
@@ -249,7 +251,7 @@ export function createInitialGameState(nowMs = Date.now()): GameState {
       {
         id: 1,
         timestampMs: 0,
-        text: 'Herald Lyra ignited the Awakening Glimmer Font. Stand fast, Rift Warden!',
+        text: 'Herald Lyra ignited the Awakening Glimmer Font. Tap enemies to strike & clear 5 waves for a Booster Pack!',
         tone: 'info',
       },
     ],
@@ -333,12 +335,107 @@ function incrementBounty(
 }
 
 /**
+ * Helper to execute a Faction's single canonical ability (when ≥1 Entity of that faction is in Squad).
+ */
+function executeFactionAbilityOnState(
+  state: GameState,
+  faction: FactionId,
+  mods: ReturnType<typeof computeSquadModifiers>,
+  units: ActiveCombatUnit[],
+  enemy: ActiveEnemyState,
+  activeKeystone: GameState['activeKeystone'],
+  nexusHp: number,
+  nexusMaxHp: number,
+  nexusShield: number,
+  logs: CombatLogEntry[],
+  floats: FloatingCombatText[],
+  nextIdRef: { id: number },
+  playTimeMs: number
+): {
+  nexusHp: number;
+  nexusShield: number;
+  damageDealt: number;
+  logs: CombatLogEntry[];
+  floats: FloatingCombatText[];
+} {
+  const ability = FACTION_ABILITIES[faction];
+  const totalSquadAtk = Math.max(16, computeSquadTotalAtk(state, mods));
+
+  const castOnce = (isEcho: boolean) => {
+    let rawDmg = totalSquadAtk * ability.damageMultiplier * 0.65;
+    if (ability.executeBonusPct) {
+      const hpRatio = activeKeystone
+        ? activeKeystone.bossHp / Math.max(1, activeKeystone.bossMaxHp)
+        : enemy.currentHp / Math.max(1, enemy.maxHp);
+      if (hpRatio < 0.4) {
+        rawDmg *= 1 + ability.executeBonusPct / 100;
+      }
+    }
+    const finalDmg = Math.max(1, Math.round(rawDmg));
+
+    if (activeKeystone) {
+      activeKeystone.bossHp -= finalDmg;
+    } else {
+      enemy.currentHp -= finalDmg;
+    }
+
+    if (ability.shieldNexusPct) {
+      nexusShield = Math.min(
+        nexusMaxHp,
+        nexusShield + Math.round(nexusMaxHp * ability.shieldNexusPct)
+      );
+    }
+    if (ability.healNexusPct) {
+      nexusHp = Math.min(nexusMaxHp, nexusHp + Math.round(nexusMaxHp * ability.healNexusPct));
+    }
+    if (ability.healSquadPct) {
+      for (const u of units) {
+        if (u.currentHp > 0) {
+          u.currentHp = Math.min(u.maxHp, u.currentHp + Math.round(u.maxHp * ability.healSquadPct));
+        }
+      }
+    }
+    if ((ability.stunEnemyMs || mods.factionCounts.Aether >= 4) && !activeKeystone) {
+      enemy.stunnedMs = Math.max(enemy.stunnedMs, ability.stunEnemyMs ?? 1500);
+    }
+
+    floats = appendFloating(
+      floats,
+      nextIdRef.id++,
+      `${isEcho ? 'ECHO ' : ''}${ability.name}: ${finalDmg}`,
+      isEcho ? 'echo' : 'ability',
+      70,
+      28,
+      playTimeMs
+    );
+    logs = appendLog(
+      logs,
+      nextIdRef.id++,
+      playTimeMs,
+      isEcho
+        ? `🔮 Spell Echo double-cast ${faction} [${ability.name}] for ${finalDmg} DMG!`
+        : `✦ ${faction} Ability [${ability.name}] struck for ${finalDmg} DMG!`,
+      isEcho ? 'echo' : 'ability'
+    );
+    return finalDmg;
+  };
+
+  let damageDealt = castOnce(false);
+  const echoRoll = deterministicRoll(playTimeMs + 99, nextIdRef.id) * 100;
+  if (echoRoll < mods.spellEchoChancePct) {
+    damageDealt += castOnce(true);
+  }
+
+  return { nexusHp, nexusShield, damageDealt, logs, floats };
+}
+
+/**
  * Pure deterministic fixed-timestep simulation tick (`dtMs`, normally 100ms).
  */
 export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
   const mods = computeSquadModifiers(prevState);
   const playTimeMs = prevState.totalPlayTimeMs + dtMs;
-  let nextId = prevState.nextFloatingId;
+  const nextIdRef = { id: prevState.nextFloatingId };
   let logs = prevState.combatLog;
   let floats = prevState.floatingTexts.filter((f) => playTimeMs - f.createdAtMs < 1100);
   let bounties = prevState.dailyBounties;
@@ -349,25 +446,25 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
   let glimmer = prevState.glimmer + passiveGain;
   let lifetimeGlimmer = prevState.lifetimeGlimmer + passiveGain;
 
-  // 2. Cooldowns & Zenith State timer
-  let solarCharge = prevState.solarCharge;
-  let zenithRemainingMs = Math.max(0, prevState.zenithRemainingMs - dtMs);
-  let riteCd = Math.max(0, prevState.riteCooldownRemainingMs - dtMs);
-  let flashCd = Math.max(0, prevState.flashCooldownRemainingMs - dtMs);
-  let voidStacks = prevState.voidHarvestStacks;
+  // 2. Faction Ability Cooldowns (tick down only for factions present in Squad)
+  const factionCds: Record<FactionId, number> = {
+    Solari: Math.max(0, prevState.factionAbilityCooldowns.Solari - dtMs),
+    Umbri: Math.max(0, prevState.factionAbilityCooldowns.Umbri - dtMs),
+    Terra: Math.max(0, prevState.factionAbilityCooldowns.Terra - dtMs),
+    Aether: Math.max(0, prevState.factionAbilityCooldowns.Aether - dtMs),
+  };
+
   let overwhelmCarry = prevState.overwhelmCarryDamage;
 
   const nexusMaxHp = computeAlliedNexusMaxHp(prevState);
   let nexusHp = Math.min(nexusMaxHp, prevState.nexusHp + (mods.nexusRegenPerSec * dtMs) / 1000);
   let nexusShield = prevState.nexusShield;
 
-  // Sync combat units if empty
   let units =
     prevState.combatUnits.length > 0
       ? prevState.combatUnits.map((u) => ({ ...u }))
       : buildSquadCombatUnits(prevState);
 
-  // Terra / Squad HP Regen
   if (mods.squadRegenPctPerSec > 0) {
     for (const u of units) {
       if (u.currentHp > 0) {
@@ -381,7 +478,6 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
 
   let activeKeystone = prevState.activeKeystone ? { ...prevState.activeKeystone } : null;
   let enemy = { ...prevState.activeEnemy };
-
   let damageDealtThisTick = 0;
 
   // Apply carried Terra Overwhelm damage to newly spawned enemy
@@ -390,16 +486,21 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
     if (trample > 0) {
       enemy.currentHp -= trample;
       damageDealtThisTick += trample;
-      floats = appendFloating(floats, nextId++, `OVERWHELM ${trample}`, 'overwhelm', 73, 36, playTimeMs);
+      floats = appendFloating(
+        floats,
+        nextIdRef.id++,
+        `OVERWHELM ${trample}`,
+        'overwhelm',
+        73,
+        36,
+        playTimeMs
+      );
     }
     overwhelmCarry = 0;
   }
 
-  // Helper to apply damage to current target (Keystone Boss or Zone Enemy)
-  const dealDamageToTarget = (rawDmg: number, isCrit: boolean, labelPrefix = '') => {
-    const zenithMult = zenithRemainingMs > 0 ? 1 + mods.zenithDamageBonusPct / 100 : 1;
-    let finalDmg = Math.max(1, Math.round(rawDmg * zenithMult));
-
+  const dealDamageToTarget = (rawDmg: number, isCrit: boolean) => {
+    let finalDmg = Math.max(1, Math.round(rawDmg));
     if (activeKeystone) {
       const hpPct = activeKeystone.bossHp / Math.max(1, activeKeystone.bossMaxHp);
       if (hpPct < 0.35 && mods.factionCounts.Umbri > 0) {
@@ -415,54 +516,18 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
     }
 
     damageDealtThisTick += finalDmg;
-    const jitterX = 68 + ((nextId % 5) - 2) * 4;
-    const jitterY = 34 + ((nextId % 4) - 1.5) * 6;
+    const jitterX = 68 + ((nextIdRef.id % 5) - 2) * 4;
+    const jitterY = 34 + ((nextIdRef.id % 4) - 1.5) * 6;
     floats = appendFloating(
       floats,
-      nextId++,
-      `${labelPrefix}${finalDmg}${isCrit ? '!' : ''}`,
+      nextIdRef.id++,
+      `${finalDmg}${isCrit ? '!' : ''}`,
       isCrit ? 'crit' : 'damage',
       jitterX,
       jitterY,
       playTimeMs
     );
     return finalDmg;
-  };
-
-  // Helper to trigger equipped Flash with Aether Spell Echo support
-  const tryTriggerFlash = (triggerKind: 'on_crit' | 'on_block' | 'on_low_nexus' | 'on_boss_cast') => {
-    if (flashCd > 0 || !prevState.equippedFlashId) return;
-    const flashDef = FLASHES_BY_ID[prevState.equippedFlashId];
-    if (!flashDef || flashDef.trigger !== triggerKind) return;
-
-    flashCd = Math.round(flashDef.internalCooldownMs * mods.flashCooldownMultiplier);
-
-    const avgSquadAtk = Math.max(12, computeSquadAverageAtk(prevState, mods));
-    const castOnce = (isEcho: boolean) => {
-      const burst = Math.round(avgSquadAtk * flashDef.damageMultiplier);
-      dealDamageToTarget(burst, true, isEcho ? 'ECHO ' : `${flashDef.name}: `);
-      if (flashDef.shieldNexusPct) {
-        nexusShield = Math.min(nexusMaxHp, nexusShield + Math.round(nexusMaxHp * flashDef.shieldNexusPct));
-      }
-      if (flashDef.stunEnemyMs && !activeKeystone) {
-        enemy.stunnedMs = Math.max(enemy.stunnedMs, flashDef.stunEnemyMs);
-      }
-      if (isEcho) {
-        logs = appendLog(
-          logs,
-          nextId++,
-          playTimeMs,
-          `Spell Echo double-cast ${flashDef.name} for free!`,
-          'echo'
-        );
-      }
-    };
-
-    castOnce(false);
-    const echoRoll = deterministicRoll(playTimeMs, nextId + 17) * 100;
-    if (echoRoll < mods.spellEchoChancePct) {
-      castOnce(true);
-    }
   };
 
   // 3. Squad Unit Attacks
@@ -476,7 +541,7 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
 
     if (u.attackTimerMs >= stats.attackIntervalMs) {
       u.attackTimerMs -= stats.attackIntervalMs;
-      const roll = deterministicRoll(playTimeMs + u.slotIndex * 31, nextId);
+      const roll = deterministicRoll(playTimeMs + u.slotIndex * 31, nextIdRef.id);
       const isStealthAmbush = u.stealthed;
       const isCrit = isStealthAmbush || roll < stats.critChance;
       u.stealthed = false;
@@ -490,16 +555,12 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
           rawAtk *= 1 + mods.lethalExecuteBonusPct / 100;
         }
       }
-      if (def.id === 'zenith_inquisitor' && zenithRemainingMs > 0) {
-        rawAtk *= 1.5;
-      }
-      if (def.id === 'solari_spellblade' && (nexusShield > 0 || zenithRemainingMs > 0)) {
+      if ((def.id === 'zenith_inquisitor' || def.id === 'solari_spellblade') && nexusShield > 0) {
         rawAtk *= 1.3;
       }
 
       const dealt = dealDamageToTarget(rawAtk, isCrit);
 
-      // Lifesteal
       const unitLifestealPct = (def.keywords.includes('Lifesteal') ? 10 : 0) + mods.lifestealPct;
       if (unitLifestealPct > 0) {
         const leech = Math.max(1, Math.round((dealt * unitLifestealPct) / 100));
@@ -507,82 +568,40 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
         nexusHp = Math.min(nexusMaxHp, nexusHp + leech * 0.25);
       }
 
-      // Solari Solar Charge buildup
-      if (def.faction === 'Solari' || mods.solarChargePerHitBonus > 0) {
-        const baseSolar = def.faction === 'Solari' ? (isCrit && def.id === 'emberwing_courier' ? 14 : 7) : 0;
-        const chargeGain = Math.round(
-          (baseSolar + mods.solarChargePerHitBonus) * mods.solarChargeRateMultiplier
-        );
-        if (zenithRemainingMs <= 0 && chargeGain > 0) {
-          solarCharge = Math.min(100, solarCharge + chargeGain);
-          if (solarCharge >= 100) {
-            solarCharge = 0;
-            zenithRemainingMs = 8000;
-            const healAmt = Math.max(3, Math.round((nexusMaxHp * mods.zenithHealPct) / 100));
-            nexusHp = Math.min(nexusMaxHp, nexusHp + healAmt);
-            floats = appendFloating(floats, nextId++, '☀️ ZENITH STATE!', 'zenith', 50, 22, playTimeMs);
-            logs = appendLog(
-              logs,
-              nextId++,
-              playTimeMs,
-              `☀️ Solar Charge reached 100! Zenith State ignited (+${mods.zenithDamageBonusPct}% Squad DMG & +${healAmt} Nexus HP)!`,
-              'zenith'
-            );
-          }
-        }
+      if (isCrit && def.id === 'voltage_savant' && factionCds.Aether > 0) {
+        factionCds.Aether = Math.max(0, factionCds.Aether - 300);
       }
-
-      // Voltage Savant crit Rite haste
-      if (isCrit && def.id === 'voltage_savant' && riteCd > 0) {
-        riteCd = Math.max(0, riteCd - 250);
-      }
-
-      // Mind Sculptor micro-freeze
       if (def.id === 'mind_sculptor' && !activeKeystone && roll < 0.15) {
         enemy.stunnedMs = Math.max(enemy.stunnedMs, 400);
-      }
-
-      if (isCrit) {
-        tryTriggerFlash('on_crit');
       }
     }
   }
 
-  // 4. Auto-Queue Rite Ultimate when ready in combat
-  if (riteCd <= 0 && prevState.equippedRiteId) {
-    const riteDef = RITES_BY_ID[prevState.equippedRiteId];
-    if (riteDef) {
-      riteCd = Math.round(riteDef.cooldownMs * mods.riteCooldownMultiplier);
-      const totalSquadAtk = Math.max(18, computeSquadTotalAtk(prevState, mods));
-
-      const castRiteOnce = (isEcho: boolean) => {
-        const riteDmg = Math.round(totalSquadAtk * riteDef.damageMultiplier * 0.65);
-        dealDamageToTarget(riteDmg, true, isEcho ? `ECHO ${riteDef.name}: ` : `✦ ${riteDef.name}: `);
-        if (riteDef.healNexusPct) {
-          nexusHp = Math.min(nexusMaxHp, nexusHp + Math.round(nexusMaxHp * riteDef.healNexusPct));
-        }
-        if (riteDef.solarChargeBonus && zenithRemainingMs <= 0) {
-          solarCharge = Math.min(100, solarCharge + riteDef.solarChargeBonus);
-        }
-        if (mods.factionCounts.Aether >= 4 && !activeKeystone) {
-          enemy.stunnedMs = Math.max(enemy.stunnedMs, 1500);
-        }
-        logs = appendLog(
-          logs,
-          nextId++,
-          playTimeMs,
-          isEcho
-            ? `🔮 Spell Echo double-cast Rite [${riteDef.name}] for ${riteDmg} damage!`
-            : `✦ Cast Rite [${riteDef.name}] for ${riteDmg} damage!`,
-          isEcho ? 'echo' : 'rite'
-        );
-      };
-
-      castRiteOnce(false);
-      const echoRoll = deterministicRoll(playTimeMs + 99, nextId) * 100;
-      if (echoRoll < mods.spellEchoChancePct) {
-        castRiteOnce(true);
-      }
+  // 4. Auto-Cast 1 Faction Ability per Faction represented in Squad
+  for (const fId of FACTION_ORDER) {
+    if (mods.factionCounts[fId] > 0 && factionCds[fId] <= 0) {
+      const def = FACTION_ABILITIES[fId];
+      factionCds[fId] = Math.round(def.cooldownMs * mods.abilityCooldownMultiplier);
+      const res = executeFactionAbilityOnState(
+        prevState,
+        fId,
+        mods,
+        units,
+        enemy,
+        activeKeystone,
+        nexusHp,
+        nexusMaxHp,
+        nexusShield,
+        logs,
+        floats,
+        nextIdRef,
+        playTimeMs
+      );
+      nexusHp = res.nexusHp;
+      nexusShield = res.nexusShield;
+      damageDealtThisTick += res.damageDealt;
+      logs = res.logs;
+      floats = res.floats;
     }
   }
 
@@ -594,6 +613,7 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
   let highestKeystoneCleared = prevState.highestKeystoneCleared;
   let ownedRelics = prevState.ownedRelics;
   let awakeningPacks = prevState.awakeningPacks;
+  let wavesSinceLastPack = prevState.wavesSinceLastPack;
   let collectedAwkCards = prevState.collectedAwkCards;
   let materials = prevState.materials;
   let skills = prevState.skills;
@@ -601,7 +621,6 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
   if (activeKeystone) {
     activeKeystone.remainingMs -= dtMs;
     if (activeKeystone.bossHp <= 0) {
-      // Mythic Keystone Victory!
       const cryptDef = MYTHIC_CRYPTS.find((c) => c.id === activeKeystone!.cryptId);
       const clearedTier = activeKeystone.keystoneLevel;
       const prevBest = highestKeystoneCleared[activeKeystone.cryptId] ?? 0;
@@ -609,7 +628,9 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
         ...highestKeystoneCleared,
         [activeKeystone.cryptId]: Math.max(prevBest, clearedTier),
       };
-      const glimmerPrize = Math.round(450 * Math.pow(1.45, clearedTier - 1) * mods.glimmerMultiplier);
+      const glimmerPrize = Math.round(
+        450 * Math.pow(1.45, clearedTier - 1) * mods.glimmerMultiplier
+      );
       glimmer += glimmerPrize;
       lifetimeGlimmer += glimmerPrize;
       awakeningPacks += 1;
@@ -622,9 +643,9 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
         };
         logs = appendLog(
           logs,
-          nextId++,
+          nextIdRef.id++,
           playTimeMs,
-          `🏆 Mythic Keystone +${clearedTier} [${cryptDef.name}] conquered! +${glimmerPrize} Glimmer, +1 Pack & [${RELICS_BY_ID[cryptDef.featuredRelicDropId]?.name}] upgraded!`,
+          `🏆 Mythic Keystone +${clearedTier} [${cryptDef.name}] conquered! +${glimmerPrize} Glimmer, +1 Booster Pack & [${RELICS_BY_ID[cryptDef.featuredRelicDropId]?.name}] powered up!`,
           'loot'
         );
       }
@@ -632,9 +653,9 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
     } else if (activeKeystone.remainingMs <= 0) {
       logs = appendLog(
         logs,
-        nextId++,
+        nextIdRef.id++,
         playTimeMs,
-        `⏳ Mythic Keystone timer expired! Upgrade Relics, Synergies, or Rites and challenge again.`,
+        `⏳ Mythic Keystone timer expired! Upgrade Squad, Relics, or open Booster Packs and retry.`,
         'boss'
       );
       activeKeystone = null;
@@ -642,7 +663,6 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
       activeKeystone.bossAttackTimerMs += dtMs;
       if (activeKeystone.bossAttackTimerMs >= 1750) {
         activeKeystone.bossAttackTimerMs -= 1750;
-        tryTriggerFlash('on_boss_cast');
         const res = applyIncomingEnemyStrike(
           activeKeystone.bossAtk,
           units,
@@ -651,19 +671,17 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
           nexusShield,
           mods,
           playTimeMs,
-          nextId
+          nextIdRef.id
         );
         nexusHp = res.nexusHp;
         nexusShield = res.nexusShield;
         if (res.thornbarkDamage > 0) {
           activeKeystone.bossHp -= res.thornbarkDamage;
         }
-        if (res.blockedByGuard) tryTriggerFlash('on_block');
-        if (nexusHp / nexusMaxHp < 0.6) tryTriggerFlash('on_low_nexus');
         if (nexusHp <= 0) {
           logs = appendLog(
             logs,
-            nextId++,
+            nextIdRef.id++,
             playTimeMs,
             `Allied Nexus overwhelmed in Keystone Crypt! Retreating to Sanctuary Haven.`,
             'boss'
@@ -675,7 +693,6 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
       }
     }
   } else {
-    // Standard World Atlas Zone Wave / Boss loop
     if (enemy.currentHp <= 0) {
       const overkill = Math.abs(enemy.currentHp);
       if (mods.overwhelmCarryPct > 0 && overkill > 0) {
@@ -694,10 +711,19 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
       );
       glimmer += waveGlimmer;
       lifetimeGlimmer += waveGlimmer;
-      floats = appendFloating(floats, nextId++, `+${waveGlimmer} Glimmer`, 'glimmer', 52, 18, playTimeMs);
+      floats = appendFloating(
+        floats,
+        nextIdRef.id++,
+        `+${waveGlimmer} Glimmer`,
+        'glimmer',
+        52,
+        18,
+        playTimeMs
+      );
 
-      // Combat Mastery XP
-      const combatXpGain = Math.round((12 + zone.index * 8 + (enemy.isBoss ? 35 : 0)) * mods.skillXpMultiplier);
+      const combatXpGain = Math.round(
+        (12 + zone.index * 8 + (enemy.isBoss ? 35 : 0)) * mods.skillXpMultiplier
+      );
       const newCombatXp = skills.combat_mastery.xp + combatXpGain;
       const newCombatLvl = levelFromSkillXp(newCombatXp);
       skills = {
@@ -705,11 +731,7 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
         combat_mastery: { xp: newCombatXp, level: newCombatLvl },
       };
 
-      // Umbri Void Harvest stack
-      voidStacks = Math.min(25, voidStacks + (enemy.isBoss ? 2 : 1));
-
-      // Material drop (guaranteed on boss, 35% on normal waves)
-      const dropRoll = deterministicRoll(playTimeMs + 7, nextId);
+      const dropRoll = deterministicRoll(playTimeMs + 7, nextIdRef.id);
       if (enemy.isBoss || dropRoll < 0.35) {
         const qty = enemy.isBoss ? 3 : 1;
         materials = {
@@ -718,14 +740,29 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
         };
       }
 
-      // Boss kill rewards & Awakening card drop
+      // Every WAVES_PER_PACK (5) waves awards +1 Awakening Booster Pack!
+      wavesSinceLastPack += 1;
+      if (wavesSinceLastPack >= WAVES_PER_PACK) {
+        wavesSinceLastPack = 0;
+        awakeningPacks += 1;
+        logs = appendLog(
+          logs,
+          nextIdRef.id++,
+          playTimeMs,
+          `🎁 Cleared ${WAVES_PER_PACK} waves — Earned +1 Awakening Booster Pack!`,
+          'loot'
+        );
+      }
+
       if (enemy.isBoss) {
         if (!clearedZones.includes(currentZoneId)) {
           clearedZones = [...clearedZones, currentZoneId];
           awakeningPacks += 1;
         }
         const allCards = getAllAwkCards();
-        const cardIdx = Math.floor(deterministicRoll(playTimeMs + 33, nextId) * allCards.length);
+        const cardIdx = Math.floor(
+          deterministicRoll(playTimeMs + 33, nextIdRef.id) * allCards.length
+        );
         const droppedCard = allCards[cardIdx];
         if (droppedCard) {
           collectedAwkCards = {
@@ -734,9 +771,9 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
           };
           logs = appendLog(
             logs,
-            nextId++,
+            nextIdRef.id++,
             playTimeMs,
-            `👑 Defeated Zone Boss [${enemy.name}]! +${waveGlimmer} Glimmer & discovered card [${droppedCard.code} ${droppedCard.name}]!`,
+            `👑 Defeated Zone Boss [${enemy.name}]! +${waveGlimmer} Glimmer & discovered [${droppedCard.code} ${droppedCard.name}]!`,
             'loot'
           );
         }
@@ -744,22 +781,20 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
 
       bounties = incrementBounty(bounties, 'waves', 1);
 
-      // Advance Wave (1..10, cycling cleanly on 10 or advancing stage metric)
       const stageCleared = computeStageNumber(currentZoneId, currentWave);
       highestStageReached = Math.max(highestStageReached, stageCleared);
       currentWave = currentWave >= 10 ? 1 : currentWave + 1;
       enemy = spawnEnemyForZoneWave(currentZoneId, currentWave);
 
-      // Refresh unit Stealth & Dawnforge Aegis wave shields
       units = buildSquadCombatUnits({
         ...prevState,
         skills,
       });
       if (mods.factionCounts.Solari >= 2) {
-        nexusShield = Math.max(nexusShield, Math.round(nexusMaxHp * 0.15));
+        const shieldAmt = Math.round(nexusMaxHp * (mods.factionCounts.Solari >= 4 ? 0.3 : 0.15));
+        nexusShield = Math.max(nexusShield, shieldAmt);
       }
     } else {
-      // Enemy attacks Squad / Nexus
       if (enemy.stunnedMs > 0) {
         enemy.stunnedMs = Math.max(0, enemy.stunnedMs - dtMs);
       } else {
@@ -769,9 +804,6 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
 
         if (enemy.attackTimerMs >= enemy.attackIntervalMs) {
           enemy.attackTimerMs -= enemy.attackIntervalMs;
-          if (enemy.isBoss) {
-            tryTriggerFlash('on_boss_cast');
-          }
           const strike = applyIncomingEnemyStrike(
             enemy.atk,
             units,
@@ -780,7 +812,7 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
             nexusShield,
             mods,
             playTimeMs,
-            nextId
+            nextIdRef.id
           );
           nexusHp = strike.nexusHp;
           nexusShield = strike.nexusShield;
@@ -788,14 +820,7 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
             enemy.currentHp -= strike.thornbarkDamage;
             damageDealtThisTick += strike.thornbarkDamage;
           }
-          if (strike.blockedByGuard) {
-            tryTriggerFlash('on_block');
-          }
-          if (nexusHp / nexusMaxHp < 0.6) {
-            tryTriggerFlash('on_low_nexus');
-          }
 
-          // If Nexus falls, regroup at Wave 1 of current zone
           if (nexusHp <= 0) {
             nexusHp = nexusMaxHp;
             nexusShield = Math.round(nexusMaxHp * 0.2);
@@ -804,7 +829,7 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
             units = buildSquadCombatUnits({ ...prevState, skills });
             logs = appendLog(
               logs,
-              nextId++,
+              nextIdRef.id++,
               playTimeMs,
               `Allied Nexus Monolith stabilized by Herald Lyra — regrouping at Wave 1!`,
               'boss'
@@ -817,8 +842,6 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
 
   // 6. Background Idle Skilling Tick
   let activeSkill = prevState.activeSkill ? { ...prevState.activeSkill } : null;
-  let unlockedRites = prevState.unlockedRites;
-  let unlockedFlashes = prevState.unlockedFlashes;
 
   if (activeSkill) {
     const skillDef = SKILLS_BY_ID[activeSkill.skillId];
@@ -828,7 +851,6 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
     if (!skillDef || !actionDef || curSkillLvl < actionDef.reqLevel) {
       activeSkill = null;
     } else {
-      // Verify inputs before completing
       let hasInputs = true;
       if (actionDef.inputs) {
         for (const [mat, qty] of Object.entries(actionDef.inputs) as Array<[MaterialId, number]>) {
@@ -844,7 +866,6 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
         if (activeSkill.progressMs >= actionDef.durationMs) {
           activeSkill.progressMs -= actionDef.durationMs;
 
-          // Consume inputs
           if (actionDef.inputs) {
             materials = { ...materials };
             for (const [mat, qty] of Object.entries(actionDef.inputs) as Array<[MaterialId, number]>) {
@@ -852,7 +873,6 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
             }
           }
 
-          // Grant outputs (double yield if Resonance Extraction Lv. 99 Skillcape!)
           if (actionDef.outputs) {
             const doubleExtract =
               activeSkill.skillId === 'resonance_extraction' &&
@@ -871,7 +891,6 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
             lifetimeGlimmer += gBonus;
           }
 
-          // Grant Skill XP
           const xpEarned = Math.max(1, Math.round(actionDef.xpReward * mods.skillXpMultiplier));
           const prevLvl = skills[activeSkill.skillId].level;
           const updatedXp = skills[activeSkill.skillId].xp + xpEarned;
@@ -881,40 +900,18 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
             [activeSkill.skillId]: { xp: updatedXp, level: updatedLvl },
           };
 
-          // Unlock crafted Relic / Rite / Flash
-          if (actionDef.unlocksItemId) {
+          if (actionDef.unlocksItemId && RELICS_BY_ID[actionDef.unlocksItemId]) {
             const itemId = actionDef.unlocksItemId;
-            if (RELICS_BY_ID[itemId]) {
-              ownedRelics = {
-                ...ownedRelics,
-                [itemId]: (ownedRelics[itemId] ?? 0) + 1,
-              };
-            } else if (RITES_BY_ID[itemId] && !unlockedRites.includes(itemId)) {
-              unlockedRites = [...unlockedRites, itemId];
-            } else if (FLASHES_BY_ID[itemId] && !unlockedFlashes.includes(itemId)) {
-              unlockedFlashes = [...unlockedFlashes, itemId];
-            }
-          }
-
-          // Also check threshold unlocks in Rite-Binding & Flashes
-          if (activeSkill.skillId === 'rite_binding') {
-            if (updatedLvl >= 48 && !unlockedRites.includes('decree_of_the_sun')) {
-              unlockedRites = [...unlockedRites, 'decree_of_the_sun'];
-            }
-            if (updatedLvl >= 80 && !unlockedRites.includes('astral_convergence_rite')) {
-              unlockedRites = [...unlockedRites, 'astral_convergence_rite'];
-            }
-          }
-          if (activeSkill.skillId === 'flashes') {
-            if (updatedLvl >= 42 && !unlockedFlashes.includes('venomous_riposte')) {
-              unlockedFlashes = [...unlockedFlashes, 'venomous_riposte'];
-            }
+            ownedRelics = {
+              ...ownedRelics,
+              [itemId]: (ownedRelics[itemId] ?? 0) + 1,
+            };
           }
 
           if (updatedLvl > prevLvl) {
             logs = appendLog(
               logs,
-              nextId++,
+              nextIdRef.id++,
               playTimeMs,
               `✨ [${skillDef.name}] reached Level ${updatedLvl}${updatedLvl === 99 ? ` — UNLOCKED ${skillDef.skillcapeName}!` : '!'}`,
               'loot'
@@ -934,21 +931,20 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
     anomaly = null;
   }
   if (!anomaly && nextAnomalySpawnMs <= 0) {
-    const factions = ['Solari', 'Umbri', 'Terra', 'Aether'] as const;
-    const fIdx = Math.floor(deterministicRoll(playTimeMs, nextId + 5) * 4);
+    const fIdx = Math.floor(deterministicRoll(playTimeMs, nextIdRef.id + 5) * 4);
     const zone = WORLD_ZONES_BY_ID[currentZoneId] ?? WORLD_ZONES[0];
     anomaly = {
-      id: nextId++,
-      faction: factions[fIdx],
-      xPct: 24 + Math.floor(deterministicRoll(playTimeMs + 11, nextId) * 52),
-      yPct: 22 + Math.floor(deterministicRoll(playTimeMs + 23, nextId) * 42),
+      id: nextIdRef.id++,
+      faction: FACTION_ORDER[fIdx],
+      xPct: 24 + Math.floor(deterministicRoll(playTimeMs + 11, nextIdRef.id) * 52),
+      yPct: 22 + Math.floor(deterministicRoll(playTimeMs + 23, nextIdRef.id) * 42),
       expiresAtMs: playTimeMs + 16000,
       bonusGlimmer: Math.max(25, Math.round(zone.glimmerBaseReward * 3.5 * mods.glimmerMultiplier)),
     };
     nextAnomalySpawnMs = 20000;
   }
 
-  // 8. Rolling 2-second DPS Meter
+  // 8. Rolling 1.5s DPS Meter
   let dpsAcc = prevState.recentDpsAccumulator + damageDealtThisTick;
   let dpsWin = prevState.recentDpsWindowMs + dtMs;
   let displayedDps = prevState.displayedDps;
@@ -964,9 +960,8 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
     glimmer,
     lifetimeGlimmer,
     awakeningPacks,
+    wavesSinceLastPack,
     ownedRelics,
-    unlockedRites,
-    unlockedFlashes,
     collectedAwkCards,
     skills,
     activeSkill,
@@ -979,12 +974,8 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
     nexusHp,
     nexusMaxHp,
     nexusShield,
-    solarCharge,
-    zenithRemainingMs,
-    voidHarvestStacks: voidStacks,
     overwhelmCarryDamage: overwhelmCarry,
-    riteCooldownRemainingMs: riteCd,
-    flashCooldownRemainingMs: flashCd,
+    factionAbilityCooldowns: factionCds,
     combatUnits: units,
     activeEnemy: enemy,
     activeKeystone,
@@ -995,7 +986,7 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
     displayedDps,
     combatLog: logs,
     floatingTexts: floats,
-    nextFloatingId: nextId,
+    nextFloatingId: nextIdRef.id,
     dailyBounties: bounties,
   };
 
@@ -1003,13 +994,10 @@ export function simulateTick(prevState: GameState, dtMs = TICK_MS): GameState {
   return nextState;
 }
 
-function computeSquadAverageAtk(state: GameState, mods: ReturnType<typeof computeSquadModifiers>): number {
-  const total = computeSquadTotalAtk(state, mods);
-  const count = Math.max(1, state.squadSlots.filter(Boolean).length);
-  return total / count;
-}
-
-function computeSquadTotalAtk(state: GameState, mods: ReturnType<typeof computeSquadModifiers>): number {
+function computeSquadTotalAtk(
+  state: GameState,
+  mods: ReturnType<typeof computeSquadModifiers>
+): number {
   const limit = unlockedSquadSlotCount(state.skills.combat_mastery.level);
   let sum = 0;
   for (let i = 0; i < limit; i++) {
@@ -1034,9 +1022,7 @@ function applyIncomingEnemyStrike(
   nexusHp: number;
   nexusShield: number;
   thornbarkDamage: number;
-  blockedByGuard: boolean;
 } {
-  // Prioritize living Frontline Guard (slot 0 or any Guard keyword unit)
   const guardUnit =
     units.find((u) => u.currentHp > 0 && u.slotIndex === 0) ??
     units.find((u) => u.currentHp > 0 && ENTITIES_BY_ID[u.entityId]?.keywords.includes('Guard')) ??
@@ -1044,11 +1030,10 @@ function applyIncomingEnemyStrike(
 
   if (guardUnit) {
     const def = ENTITIES_BY_ID[guardUnit.entityId];
-    // Evasive dodge check (25% dodge)
     if (def?.keywords.includes('Evasive')) {
       const dodgeRoll = deterministicRoll(playTimeMs + 13, seed);
       if (dodgeRoll < 0.25) {
-        return { nexusHp, nexusShield, thornbarkDamage: 0, blockedByGuard: false };
+        return { nexusHp, nexusShield, thornbarkDamage: 0 };
       }
     }
 
@@ -1063,7 +1048,6 @@ function applyIncomingEnemyStrike(
     }
     guardUnit.currentHp = Math.max(0, guardUnit.currentHp - incoming);
 
-    // Small splash onto Allied Nexus Monolith (15%) so Nexus shields/heals stay meaningful
     let nexusSplash = Math.max(1, Math.round(rawEnemyAtk * 0.15));
     if (nexusShield > 0) {
       const sAbs = Math.min(nexusShield, nexusSplash);
@@ -1077,15 +1061,9 @@ function applyIncomingEnemyStrike(
     const thornbarkDamage =
       thornReflectPct > 0 ? Math.max(1, Math.round((rawEnemyAtk * thornReflectPct) / 100)) : 0;
 
-    return {
-      nexusHp,
-      nexusShield,
-      thornbarkDamage,
-      blockedByGuard: isGuard,
-    };
+    return { nexusHp, nexusShield, thornbarkDamage };
   }
 
-  // All squad units fallen -> direct hit on Allied Nexus Monolith
   let direct = rawEnemyAtk;
   if (nexusShield > 0) {
     const abs = Math.min(nexusShield, direct);
@@ -1093,10 +1071,99 @@ function applyIncomingEnemyStrike(
     direct -= abs;
   }
   nexusHp = Math.max(0, nexusHp - direct);
-  return { nexusHp, nexusShield, thornbarkDamage: 0, blockedByGuard: false };
+  return { nexusHp, nexusShield, thornbarkDamage: 0 };
 }
 
 // ================= PLAYER INTERACTION MUTATORS (PURE) =================
+
+/**
+ * Active "Almost a Hero" style tap strike directly onto the Enemy or Keystone Boss!
+ */
+export function tapStrikeEnemy(state: GameState): GameState {
+  const mods = computeSquadModifiers(state);
+  const squadTotalAtk = Math.max(12, computeSquadTotalAtk(state, mods));
+  const roll = deterministicRoll(state.totalPlayTimeMs + 19, state.nextFloatingId);
+  const isCrit = roll < 0.18 + mods.critBonus;
+  const tapDmg = Math.max(
+    4,
+    Math.round(squadTotalAtk * 0.45 * (isCrit ? 1.85 : 1))
+  );
+
+  const nextId = state.nextFloatingId + 1;
+  const activeKeystone = state.activeKeystone ? { ...state.activeKeystone } : null;
+  const activeEnemy = { ...state.activeEnemy };
+
+  if (activeKeystone) {
+    activeKeystone.bossHp -= tapDmg;
+  } else {
+    activeEnemy.currentHp -= tapDmg;
+  }
+
+  return {
+    ...state,
+    activeKeystone,
+    activeEnemy,
+    recentDpsAccumulator: state.recentDpsAccumulator + tapDmg,
+    nextFloatingId: nextId + 1,
+    floatingTexts: appendFloating(
+      state.floatingTexts,
+      nextId,
+      `TAP ${tapDmg}${isCrit ? '!' : ''}`,
+      isCrit ? 'crit' : 'damage',
+      74,
+      44,
+      state.totalPlayTimeMs
+    ),
+  };
+}
+
+/**
+ * Manual trigger for a Faction Ability when its cooldown is ready and Squad has >=1 Entity of that faction.
+ */
+export function castFactionAbility(state: GameState, faction: FactionId): GameState {
+  const mods = computeSquadModifiers(state);
+  if (mods.factionCounts[faction] <= 0) return state;
+  if (state.factionAbilityCooldowns[faction] > 0) return state;
+
+  const def = FACTION_ABILITIES[faction];
+  const nextIdRef = { id: state.nextFloatingId };
+  const units = state.combatUnits.map((u) => ({ ...u }));
+  const enemy = { ...state.activeEnemy };
+  const activeKeystone = state.activeKeystone ? { ...state.activeKeystone } : null;
+
+  const res = executeFactionAbilityOnState(
+    state,
+    faction,
+    mods,
+    units,
+    enemy,
+    activeKeystone,
+    state.nexusHp,
+    state.nexusMaxHp,
+    state.nexusShield,
+    state.combatLog,
+    state.floatingTexts,
+    nextIdRef,
+    state.totalPlayTimeMs
+  );
+
+  return {
+    ...state,
+    nexusHp: res.nexusHp,
+    nexusShield: res.nexusShield,
+    combatUnits: units,
+    activeEnemy: enemy,
+    activeKeystone,
+    recentDpsAccumulator: state.recentDpsAccumulator + res.damageDealt,
+    combatLog: res.logs,
+    floatingTexts: res.floats,
+    nextFloatingId: nextIdRef.id,
+    factionAbilityCooldowns: {
+      ...state.factionAbilityCooldowns,
+      [faction]: Math.round(def.cooldownMs * mods.abilityCooldownMultiplier),
+    },
+  };
+}
 
 export function claimLeylineAnomaly(state: GameState): GameState {
   if (!state.leylineAnomaly) return state;
@@ -1109,7 +1176,6 @@ export function claimLeylineAnomaly(state: GameState): GameState {
     ...state,
     glimmer: state.glimmer + finalBonus,
     lifetimeGlimmer: state.lifetimeGlimmer + finalBonus,
-    solarCharge: Math.min(100, state.solarCharge + 15),
     leylineAnomaly: null,
     nextFloatingId: nextId + 1,
     floatingTexts: appendFloating(
@@ -1125,7 +1191,7 @@ export function claimLeylineAnomaly(state: GameState): GameState {
       state.combatLog,
       nextId,
       state.totalPlayTimeMs,
-      `⚡ Harvested ${state.leylineAnomaly.faction} Leyline Anomaly for +${finalBonus} Glimmer & +15 Solar Charge!`,
+      `⚡ Harvested ${state.leylineAnomaly.faction} Leyline Anomaly for +${finalBonus} Glimmer!`,
       'loot'
     ),
     dailyBounties: incrementBounty(state.dailyBounties, 'anomalies', 1),
@@ -1150,6 +1216,82 @@ export function selectWorldZone(state: GameState, zoneId: string): GameState {
   return updated;
 }
 
+export function unlockEntityWithGlimmer(state: GameState, entityId: string): GameState {
+  const def = ENTITIES_BY_ID[entityId];
+  if (!def || state.ownedEntities[entityId]) return state;
+  if (state.glimmer < def.glimmerUnlockCost) return state;
+
+  const nextOwned = {
+    ...state.ownedEntities,
+    [entityId]: { id: entityId, level: 1, stars: 1, shards: 0, duplicates: 0 },
+  };
+  const nextSquad: GameState['squadSlots'] = [...state.squadSlots];
+  const slotLimit = unlockedSquadSlotCount(state.skills.combat_mastery.level);
+  for (let i = 0; i < slotLimit; i++) {
+    if (nextSquad[i] === null) {
+      nextSquad[i] = entityId;
+      break;
+    }
+  }
+  const nextCollected = { ...state.collectedAwkCards };
+  if (def.awkCode) {
+    nextCollected[def.awkCode] = (nextCollected[def.awkCode] ?? 0) + 1;
+  }
+
+  const nextState: GameState = {
+    ...state,
+    glimmer: state.glimmer - def.glimmerUnlockCost,
+    ownedEntities: nextOwned,
+    squadSlots: nextSquad,
+    collectedAwkCards: nextCollected,
+    nextFloatingId: state.nextFloatingId + 1,
+    combatLog: appendLog(
+      state.combatLog,
+      state.nextFloatingId,
+      state.totalPlayTimeMs,
+      `✨ Recruited [${def.name}] (${def.faction}) for ${def.glimmerUnlockCost} Glimmer!`,
+      'loot'
+    ),
+  };
+  nextState.combatUnits = buildSquadCombatUnits(nextState);
+  nextState.onboardingStep = advanceOnboardingState(nextState);
+  return nextState;
+}
+
+export function buyRelicWithGlimmer(state: GameState, relicId: string): GameState {
+  const def = RELICS_BY_ID[relicId];
+  if (!def) return state;
+  const curRank = state.ownedRelics[relicId] ?? 0;
+  const cost = Math.round(def.glimmerBuyCost * Math.pow(1.45, curRank));
+  if (state.glimmer < cost) return state;
+
+  const nextCollected = { ...state.collectedAwkCards };
+  if (def.awkCode) {
+    nextCollected[def.awkCode] = (nextCollected[def.awkCode] ?? 0) + 1;
+  }
+
+  const nextState: GameState = {
+    ...state,
+    glimmer: state.glimmer - cost,
+    ownedRelics: {
+      ...state.ownedRelics,
+      [relicId]: curRank + 1,
+    },
+    collectedAwkCards: nextCollected,
+    nextFloatingId: state.nextFloatingId + 1,
+    combatLog: appendLog(
+      state.combatLog,
+      state.nextFloatingId,
+      state.totalPlayTimeMs,
+      `💍 ${curRank === 0 ? 'Unlocked' : 'Upgraded'} Relic [${def.name}] to Rank ${curRank + 1}!`,
+      'loot'
+    ),
+  };
+  nextState.combatUnits = buildSquadCombatUnits(nextState);
+  nextState.onboardingStep = advanceOnboardingState(nextState);
+  return nextState;
+}
+
 export function summonChampionWithGlimmer(state: GameState, cost = 90): {
   nextState: GameState;
   summonedEntityId: string | null;
@@ -1159,15 +1301,21 @@ export function summonChampionWithGlimmer(state: GameState, cost = 90): {
     return { nextState: state, summonedEntityId: null, awkCardCode: null };
   }
 
-  // First summon during onboarding guarantees Firstlight Scout or Dawnblade Templar for instant 2-piece Solari synergy!
   const ownedCount = Object.keys(state.ownedEntities).length;
   let picked = ENTITIES[0];
   if (ownedCount <= 1) {
     picked = ENTITIES_BY_ID['dawnblade_templar'];
   } else {
-    const roll = deterministicRoll(state.totalPlayTimeMs + state.lifetimeGlimmer, state.nextFloatingId);
+    const roll = deterministicRoll(
+      state.totalPlayTimeMs + state.lifetimeGlimmer,
+      state.nextFloatingId
+    );
     const pool = ENTITIES.filter((e) =>
-      roll > 0.9 ? true : roll > 0.65 ? e.rarity !== 'Mythic' : e.rarity === 'Common' || e.rarity === 'Uncommon' || e.rarity === 'Rare'
+      roll > 0.9
+        ? true
+        : roll > 0.65
+          ? e.rarity !== 'Mythic'
+          : e.rarity === 'Common' || e.rarity === 'Uncommon' || e.rarity === 'Rare'
     );
     const idx = Math.floor(
       deterministicRoll(state.totalPlayTimeMs + 41, state.nextFloatingId + 3) * pool.length
@@ -1178,12 +1326,14 @@ export function summonChampionWithGlimmer(state: GameState, cost = 90): {
   const existing = state.ownedEntities[picked.id];
   const nextOwned = { ...state.ownedEntities };
   if (!existing) {
-    nextOwned[picked.id] = { id: picked.id, level: 1, stars: 1, shards: 0 };
+    nextOwned[picked.id] = { id: picked.id, level: 1, stars: 1, shards: 0, duplicates: 0 };
   } else {
+    const duplicates = (existing.duplicates ?? 0) + 1;
     const shards = existing.shards + 1;
     const promote = shards >= existing.stars * 2 && existing.stars < 5;
     nextOwned[picked.id] = {
       ...existing,
+      duplicates,
       stars: promote ? existing.stars + 1 : existing.stars,
       shards: promote ? 0 : shards,
     };
@@ -1216,7 +1366,9 @@ export function summonChampionWithGlimmer(state: GameState, cost = 90): {
       state.combatLog,
       state.nextFloatingId,
       state.totalPlayTimeMs,
-      `🌟 Awakening Summon answered by [${picked.name}] (${picked.faction} · ${picked.rarity})!`,
+      existing
+        ? `🔥 Duplicate [${picked.name}] infused! (+18% Power · Total Dupes: ${nextOwned[picked.id].duplicates})`
+        : `🌟 Awakening Summon answered by [${picked.name}] (${picked.faction})!`,
       'loot'
     ),
   };
@@ -1225,42 +1377,131 @@ export function summonChampionWithGlimmer(state: GameState, cost = 90): {
   return { nextState, summonedEntityId: picked.id, awkCardCode: picked.awkCode };
 }
 
+/**
+ * Opens an Awakening Booster Pack (5 cards).
+ * Duplicates directly power up the initial Entity (`+18%` Duplicate Power + Star shards) or Relic (`Rank +1`),
+ * and duplicate non-roster AWK cards infuse Faction Duplicate Power into an owned Entity of that faction!
+ */
 export function openAwakeningPack(state: GameState): {
   nextState: GameState;
   drawnCodes: string[];
+  pulls: PackPullResult[];
 } {
-  if (state.awakeningPacks <= 0) return { nextState: state, drawnCodes: [] };
+  if (state.awakeningPacks <= 0) {
+    return { nextState: state, drawnCodes: [], pulls: [] };
+  }
   const allCards = getAllAwkCards();
   const drawnCodes: string[] = [];
+  const pulls: PackPullResult[] = [];
   const nextCollected = { ...state.collectedAwkCards };
   const nextOwnedEntities = { ...state.ownedEntities };
+  const nextOwnedRelics = { ...state.ownedRelics };
+  const nextSquad: GameState['squadSlots'] = [...state.squadSlots];
+  const slotLimit = unlockedSquadSlotCount(state.skills.combat_mastery.level);
+  let bonusGlimmer = 0;
 
   for (let i = 0; i < 5; i++) {
     const r = deterministicRoll(state.totalPlayTimeMs + i * 73, state.nextFloatingId + i);
     const card = allCards[Math.floor(r * allCards.length)] ?? allCards[0];
     drawnCodes.push(card.code);
-    nextCollected[card.code] = (nextCollected[card.code] ?? 0) + 1;
 
-    // If this AWK card corresponds to a playable Champion not yet owned, grant shards or unlock!
+    const prevCount = nextCollected[card.code] ?? 0;
+    const isNew = prevCount === 0;
+    nextCollected[card.code] = prevCount + 1;
+
+    let duplicateUpgradeLabel: string | null = null;
     const matchingEntity = ENTITIES.find((e) => e.awkCode === card.code);
+    const matchingRelic = RELICS.find((rel) => rel.awkCode === card.code);
+
     if (matchingEntity) {
       const cur = nextOwnedEntities[matchingEntity.id];
       if (!cur) {
-        nextOwnedEntities[matchingEntity.id] = { id: matchingEntity.id, level: 1, stars: 1, shards: 0 };
+        nextOwnedEntities[matchingEntity.id] = {
+          id: matchingEntity.id,
+          level: 1,
+          stars: 1,
+          shards: 0,
+          duplicates: 0,
+        };
+        if (!nextSquad.includes(matchingEntity.id)) {
+          for (let s = 0; s < slotLimit; s++) {
+            if (nextSquad[s] === null) {
+              nextSquad[s] = matchingEntity.id;
+              break;
+            }
+          }
+        }
+        duplicateUpgradeLabel = `Unlocked ${matchingEntity.name}!`;
       } else {
-        nextOwnedEntities[matchingEntity.id] = { ...cur, shards: cur.shards + 1 };
+        const nextDupes = (cur.duplicates ?? 0) + 1;
+        const nextShards = cur.shards + 1;
+        const promote = nextShards >= 3 && cur.stars < 5;
+        nextOwnedEntities[matchingEntity.id] = {
+          ...cur,
+          duplicates: nextDupes,
+          stars: promote ? cur.stars + 1 : cur.stars,
+          shards: promote ? 0 : nextShards,
+        };
+        duplicateUpgradeLabel = `${matchingEntity.name} +18% Power${promote ? ' & ★ UP!' : ''}`;
+      }
+    } else if (matchingRelic) {
+      const curRank = nextOwnedRelics[matchingRelic.id] ?? 0;
+      nextOwnedRelics[matchingRelic.id] = curRank + 1;
+      duplicateUpgradeLabel =
+        curRank === 0
+          ? `Unlocked ${matchingRelic.name}!`
+          : `${matchingRelic.name} Rank ${curRank + 1}!`;
+    } else if (!isNew) {
+      // Duplicate non-roster AWK card powers up an owned Entity of the same faction (or Relic, or grants Glimmer)
+      const factionEntity = ENTITIES.find(
+        (e) => e.faction === card.faction && Boolean(nextOwnedEntities[e.id])
+      );
+      if (factionEntity) {
+        const cur = nextOwnedEntities[factionEntity.id];
+        nextOwnedEntities[factionEntity.id] = {
+          ...cur,
+          duplicates: (cur.duplicates ?? 0) + 1,
+        };
+        duplicateUpgradeLabel = `${factionEntity.name} +18% Power`;
+      } else {
+        bonusGlimmer += 35;
+        duplicateUpgradeLabel = '+35 Duplicate Glimmer';
       }
     }
+
+    pulls.push({
+      code: card.code,
+      name: card.name,
+      faction: card.faction,
+      rarity: card.rarity,
+      cardType: card.card_type,
+      framedUrl: card.framed_card_url,
+      isNew,
+      duplicateUpgradeLabel,
+    });
   }
 
   const nextState: GameState = {
     ...state,
+    glimmer: state.glimmer + bonusGlimmer,
+    lifetimeGlimmer: state.lifetimeGlimmer + bonusGlimmer,
     awakeningPacks: state.awakeningPacks - 1,
     collectedAwkCards: nextCollected,
     ownedEntities: nextOwnedEntities,
+    ownedRelics: nextOwnedRelics,
+    squadSlots: nextSquad,
     nextFloatingId: state.nextFloatingId + 6,
+    combatLog: appendLog(
+      state.combatLog,
+      state.nextFloatingId,
+      state.totalPlayTimeMs,
+      `📦 Opened Awakening Pack! (${pulls.filter((p) => p.isNew).length} New, ${pulls.filter((p) => !p.isNew).length} Duplicates powered up your roster!)`,
+      'loot'
+    ),
   };
-  return { nextState, drawnCodes };
+  nextState.combatUnits = buildSquadCombatUnits(nextState);
+  nextState.onboardingStep = advanceOnboardingState(nextState);
+  return { nextState, drawnCodes, pulls };
 }
 
 export function upgradeOwnedEntity(state: GameState, entityId: string): GameState {
@@ -1291,7 +1532,6 @@ export function assignEntityToSquadSlot(
   if (entityId && !state.ownedEntities[entityId]) return state;
 
   const nextSlots: GameState['squadSlots'] = [...state.squadSlots];
-  // Remove entity from any existing slot to prevent duplicates
   if (entityId) {
     for (let i = 0; i < 4; i++) {
       if (nextSlots[i] === entityId) nextSlots[i] = null;
@@ -1299,7 +1539,6 @@ export function assignEntityToSquadSlot(
   }
   nextSlots[slotIndex] = entityId;
 
-  // Ensure at least 1 unit remains in squad
   if (nextSlots.every((s) => s === null)) {
     return state;
   }
@@ -1319,7 +1558,7 @@ export function equipRelicInSlot(
   relicId: string | null
 ): GameState {
   if (relicId && !(state.ownedRelics[relicId] > 0)) return state;
-  let equippedRelics: [string | null, string | null] = [...state.equippedRelics];
+  const equippedRelics: [string | null, string | null] = [...state.equippedRelics];
   let sanctuaryRelicId = state.sanctuaryRelicId;
 
   if (relicId) {
@@ -1431,8 +1670,17 @@ export function runOutpostSiege(state: GameState, opponentId: string): {
   const ratio = playerPower / Math.max(1, opp.powerRating);
 
   for (let r = 1; r <= 5 && playerMonolith > 0 && enemyMonolith > 0; r++) {
-    const pDmg = Math.max(2, Math.round(8 * ratio * (0.9 + deterministicRoll(state.totalPlayTimeMs + r, r) * 0.25)));
-    const eDmg = Math.max(2, Math.round((8 / Math.max(0.45, ratio)) * (0.9 + deterministicRoll(state.totalPlayTimeMs + r * 7, r) * 0.2)));
+    const pDmg = Math.max(
+      2,
+      Math.round(8 * ratio * (0.9 + deterministicRoll(state.totalPlayTimeMs + r, r) * 0.25))
+    );
+    const eDmg = Math.max(
+      2,
+      Math.round(
+        (8 / Math.max(0.45, ratio)) *
+          (0.9 + deterministicRoll(state.totalPlayTimeMs + r * 7, r) * 0.2)
+      )
+    );
     enemyMonolith = Math.max(0, enemyMonolith - pDmg);
     if (enemyMonolith > 0) {
       playerMonolith = Math.max(0, playerMonolith - eDmg);
@@ -1443,7 +1691,9 @@ export function runOutpostSiege(state: GameState, opponentId: string): {
   }
 
   const victory = enemyMonolith <= 0 || playerMonolith >= enemyMonolith;
-  const glimmerWon = victory ? Math.round(opp.rewardGlimmer * mods.glimmerMultiplier) : Math.round(opp.rewardGlimmer * 0.15);
+  const glimmerWon = victory
+    ? Math.round(opp.rewardGlimmer * mods.glimmerMultiplier)
+    : Math.round(opp.rewardGlimmer * 0.15);
   const honorWon = victory ? opp.rewardHonor : 5;
 
   let unlockedTitles = state.unlockedTitles;
@@ -1499,10 +1749,11 @@ export function completeStoryChapter(state: GameState, chapterNumber: number): G
   if (ch.rewardEntityId && ENTITIES_BY_ID[ch.rewardEntityId]) {
     const eDef = ENTITIES_BY_ID[ch.rewardEntityId];
     if (!nextEntities[eDef.id]) {
-      nextEntities[eDef.id] = { id: eDef.id, level: 1, stars: 1, shards: 0 };
+      nextEntities[eDef.id] = { id: eDef.id, level: 1, stars: 1, shards: 0, duplicates: 0 };
     } else {
       nextEntities[eDef.id] = {
         ...nextEntities[eDef.id],
+        duplicates: (nextEntities[eDef.id].duplicates ?? 0) + 1,
         stars: Math.min(5, nextEntities[eDef.id].stars + 1),
       };
     }
@@ -1592,10 +1843,6 @@ export function claimDailyBounty(state: GameState, bountyId: string): GameState 
   };
 }
 
-/**
- * Astral Convergence (Prestige Reset):
- * Resets zone progress & basic Glimmer generators in exchange for permanent Astral Shards.
- */
 export function performAstralConvergence(state: GameState): GameState {
   if (!canTriggerAstralConvergence(state)) return state;
   const shardsEarned = computePendingAstralShards(state);
@@ -1605,7 +1852,6 @@ export function performAstralConvergence(state: GameState): GameState {
     (state.constellationRanks['verdant_taproot'] ?? 0) *
     (CONSTELLATION_NODES.find((n) => n.id === 'verdant_taproot')?.effectPerRank ?? 2);
 
-  // Reset entity combat levels to 1 while keeping unlocked Entities, Stars, Shards, Relics, Skills (1-99), Vault Cards & Chapters!
   const resetEntities: GameState['ownedEntities'] = {};
   for (const [id, ent] of Object.entries(state.ownedEntities)) {
     resetEntities[id] = { ...ent, level: 1 };
@@ -1624,9 +1870,6 @@ export function performAstralConvergence(state: GameState): GameState {
     currentWave: 1,
     highestStageReached: 1,
     clearedZones: [],
-    solarCharge: 0,
-    zenithRemainingMs: 0,
-    voidHarvestStacks: 0,
     overwhelmCarryDamage: 0,
     activeKeystone: null,
     activeEnemy: spawnEnemyForZoneWave('sanctuary_haven', 1),
@@ -1635,7 +1878,7 @@ export function performAstralConvergence(state: GameState): GameState {
       state.nextFloatingId + 1,
       state.totalPlayTimeMs,
       `🌌 ASTRAL CONVERGENCE #${state.convergenceCount + 1}! Shattered the Nexus for +${shardsEarned} Astral Shards!`,
-      'rite'
+      'ability'
     ),
     nextFloatingId: state.nextFloatingId + 2,
   };
@@ -1665,10 +1908,6 @@ export function unlockConstellationRank(state: GameState, nodeId: string): GameS
   return nextState;
 }
 
-/**
- * Deterministic Offline Catch-Up ("While You Were Across the Rift…").
- * Capped at `mods.maxOfflineHours` (12h base, extendable up to 24h via Rites & Sanctuary).
- */
 export function computeOfflineCatchup(
   state: GameState,
   rawElapsedMs: number
@@ -1699,11 +1938,13 @@ export function computeOfflineCatchup(
     };
   }
 
-  // 1. Offline Combat Wave Clearing estimate based on Squad DPS vs Zone Enemy HP
   const zone = WORLD_ZONES_BY_ID[state.currentZoneId] ?? WORLD_ZONES[0];
   const squadPower = Math.max(15, computeSquadPowerRating(state));
   const avgEnemyHp = zone.baseEnemyHp * 1.65;
-  const estWaveClearSeconds = Math.max(3.5, Math.min(28, avgEnemyHp / Math.max(8, squadPower * 0.22)));
+  const estWaveClearSeconds = Math.max(
+    3.5,
+    Math.min(28, avgEnemyHp / Math.max(8, squadPower * 0.22))
+  );
   const wavesCleared = Math.max(1, Math.floor((seconds * 0.8) / estWaveClearSeconds));
 
   const passiveGlimmer = computePassiveGlimmerPerSecond(state, mods) * seconds;
@@ -1719,14 +1960,14 @@ export function computeOfflineCatchup(
     nextMaterials[zone.materialDrop] = (nextMaterials[zone.materialDrop] ?? 0) + combatDropCount;
   }
 
-  // 2. Offline Idle Skilling progression
   let skillIdTrained: SkillId | null = null;
   let skillXpEarned = 0;
   let skillLevelsGained = 0;
-  let nextSkills = { ...state.skills };
+  const nextSkills = { ...state.skills };
 
-  // Also grant offline Combat Mastery XP from waves
-  const offlineCombatXp = Math.round(wavesCleared * (8 + zone.index * 4) * mods.skillXpMultiplier);
+  const offlineCombatXp = Math.round(
+    wavesCleared * (8 + zone.index * 4) * mods.skillXpMultiplier
+  );
   const newCombatXp = nextSkills.combat_mastery.xp + offlineCombatXp;
   nextSkills.combat_mastery = {
     xp: newCombatXp,
@@ -1769,7 +2010,6 @@ export function computeOfflineCatchup(
     }
   }
 
-  // 3. Offline Boss Card discoveries (1 card per ~40 waves cleared, up to 5)
   const cardRolls = Math.min(5, Math.floor(wavesCleared / 40));
   const cardsDiscovered: string[] = [];
   const nextCollected = { ...state.collectedAwkCards };
@@ -1782,11 +2022,14 @@ export function computeOfflineCatchup(
     }
   }
 
+  const offlinePacks = Math.min(6, Math.floor(wavesCleared / WAVES_PER_PACK));
+
   const nextState: GameState = {
     ...state,
     totalPlayTimeMs: state.totalPlayTimeMs + cappedMs,
     glimmer: state.glimmer + glimmerEarned,
     lifetimeGlimmer: state.lifetimeGlimmer + glimmerEarned,
+    awakeningPacks: state.awakeningPacks + offlinePacks,
     materials: nextMaterials,
     skills: nextSkills,
     collectedAwkCards: nextCollected,

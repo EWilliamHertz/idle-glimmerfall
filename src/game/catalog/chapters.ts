@@ -215,14 +215,14 @@ export const CONSTELLATION_NODES: readonly ConstellationNodeDefinition[] = [
   },
   {
     id: 'zenith_eternal',
-    name: 'Dawnforge Solar Dynamo',
+    name: 'Dawnforge Aegis Dynamo',
     faction: 'Solari',
     maxRank: 10,
     baseShardCost: 2,
     costStep: 2,
-    description: '+12% Faster Solar Charge generation toward Zenith State per rank.',
-    effectType: 'solar_charge_rate',
-    effectPerRank: 12,
+    description: '+18% Global Squad ATK & Max HP per rank.',
+    effectType: 'global_atk_pct',
+    effectPerRank: 18,
   },
   {
     id: 'obsidian_reaper',

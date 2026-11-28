@@ -14,7 +14,7 @@ import type {
 
 // Precompute authentic OSRS/Melvor 1–99 cumulative XP table
 const XP_TABLE: number[] = (() => {
-  const table = [0, 0]; // 1-indexed: XP_TABLE[1] = 0
+  const table = [0, 0];
   let points = 0;
   for (let lvl = 1; lvl < 99; lvl++) {
     points += Math.floor(lvl + 300 * Math.pow(2, lvl / 7));
@@ -68,11 +68,11 @@ export function skillProgressFraction(xp: number): {
 export function unlockedSquadSlotCount(combatMasteryLevel: number): number {
   if (combatMasteryLevel >= 10) return 4;
   if (combatMasteryLevel >= 4) return 3;
-  return 2; // Slots 0 & 1 open so new players can trigger 2-piece synergy with Herald Lyra!
+  return 2;
 }
 
 export function entityUpgradeCost(level: number): number {
-  return Math.floor(22 * Math.pow(1.24, Math.max(0, level - 1)));
+  return Math.floor(20 * Math.pow(1.22, Math.max(0, level - 1)));
 }
 
 export function glimmerNodeUpgradeCost(nodeLevel: number): number {
@@ -96,7 +96,7 @@ export function constellationNextCost(nodeId: string, currentRank: number): numb
 export interface ComputedSquadModifiers {
   factionCounts: Record<FactionId, number>;
   activeCrossSynergy: CrossFactionSynergy | null;
-  synergyAmplifier: number; // From Glimmerweaving
+  synergyAmplifier: number;
   atkMultiplier: number;
   hpMultiplier: number;
   critBonus: number;
@@ -104,10 +104,6 @@ export interface ComputedSquadModifiers {
   glimmerMultiplier: number;
   skillXpMultiplier: number;
   guardMitigationPct: number;
-  solarChargePerHitBonus: number;
-  solarChargeRateMultiplier: number;
-  zenithDamageBonusPct: number;
-  zenithHealPct: number;
   lethalExecuteBonusPct: number;
   lifestealPct: number;
   overwhelmCarryPct: number;
@@ -115,9 +111,8 @@ export interface ComputedSquadModifiers {
   squadRegenPctPerSec: number;
   nexusRegenPerSec: number;
   spellEchoChancePct: number;
-  riteDamageMultiplier: number;
-  riteCooldownMultiplier: number;
-  flashCooldownMultiplier: number;
+  abilityDamageMultiplier: number;
+  abilityCooldownMultiplier: number;
   maxOfflineHours: number;
 }
 
@@ -137,7 +132,6 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
     }
   }
 
-  // Skill levels & Lv.99 Skillcape checks
   const resLvl = state.skills.resonance_extraction.level;
   const weaveLvl = state.skills.glimmerweaving.level;
   const forgeLvl = state.skills.relic_forging.level;
@@ -146,8 +140,7 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
   const ritesLvl = state.skills.rites.level;
   const combatLvl = state.skills.combat_mastery.level;
 
-  const synergyAmplifier =
-    1 + weaveLvl * 0.008 + (weaveLvl >= 99 ? 0.25 : 0);
+  const synergyAmplifier = 1 + weaveLvl * 0.008 + (weaveLvl >= 99 ? 0.25 : 0);
 
   let atkPct = combatLvl * 1.0 + (combatLvl >= 99 ? 25 : 0);
   let hpPct = combatLvl * 1.0 + (combatLvl >= 99 ? 25 : 0);
@@ -162,11 +155,7 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
     state.unlockedTitles.length * 4;
 
   let guardMitigationPct = 15 + (forgeLvl >= 99 ? 20 : 0);
-  let solarChargePerHitBonus = 0;
-  let solarChargeRatePct = ritesLvl >= 99 ? 25 : 0;
-  let zenithDamageBonusPct = 25;
-  let zenithHealPct = 15;
-  let lethalExecuteBonusPct = 20; // Base Lethal keyword bonus
+  let lethalExecuteBonusPct = 20;
   let lifestealPct = 0;
   let overwhelmCarryPct = 0;
   let thornbarkReflectPct = 0;
@@ -178,12 +167,10 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
   // 1. Solari 2pc / 4pc
   if (factionCounts.Solari >= 4) {
     hpPct += 40 * synergyAmplifier;
-    solarChargePerHitBonus += Math.round(12 * synergyAmplifier);
-    zenithDamageBonusPct = 40;
-    zenithHealPct = 25;
+    guardMitigationPct += 24;
   } else if (factionCounts.Solari >= 2) {
     hpPct += 18 * synergyAmplifier;
-    solarChargePerHitBonus += Math.round(6 * synergyAmplifier);
+    guardMitigationPct += 12;
   }
 
   // 2. Umbri 2pc / 4pc
@@ -191,7 +178,7 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
     critPct += 30 * synergyAmplifier;
     lethalExecuteBonusPct += 60 * synergyAmplifier;
     lifestealPct += 15 * synergyAmplifier;
-    atkPct += state.voidHarvestStacks * 2;
+    atkPct += 25 * synergyAmplifier;
   } else if (factionCounts.Umbri >= 2) {
     critPct += 15 * synergyAmplifier;
     lethalExecuteBonusPct += 25 * synergyAmplifier;
@@ -221,7 +208,7 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
     spellEchoChancePct += 22 * synergyAmplifier;
   }
 
-  // Cross-Faction 2+2 Resonance check
+  // Cross-Faction 2+2 Resonance
   let activeCrossSynergy: CrossFactionSynergy | null = null;
   for (const pair of CROSS_FACTION_RESONANCES) {
     const [f1, f2] = pair.factions;
@@ -237,7 +224,7 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
     }
   }
 
-  // Squad passive entity auras (e.g. Rootbound Mystic, Nexus Weaver, Chronomancer Sage, Gaia, Aurora Marshal)
+  // Squad passive entity auras
   for (let i = 0; i < slotLimit; i++) {
     const eid = state.squadSlots[i];
     if (!eid) continue;
@@ -254,7 +241,7 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
     if (eid === 'ancient_brambleheart') thornbarkReflectPct += 35;
   }
 
-  // Equipped Relics + Sanctuary Relic (scaled by Relic-Forging + Relic Rank)
+  // Equipped Relics + Sanctuary Relic
   const relicForgeScale = 1 + forgeLvl * 0.006 + (forgeLvl >= 99 ? 0.3 : 0);
   const activeRelicIds = [
     state.equippedRelics[0],
@@ -276,7 +263,6 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
     overwhelmCarryPct += (def.stats.overwhelmPct ?? 0) * rankScale;
     lifestealPct += (def.stats.lifestealPct ?? 0) * rankScale;
     spellEchoChancePct += (def.stats.spellEchoPct ?? 0) * rankScale;
-    solarChargePerHitBonus += Math.round((def.stats.solarChargeGain ?? 0) * rankScale);
     offlineHoursBonus += def.stats.OfflineHoursBonus ?? 0;
   }
 
@@ -297,9 +283,6 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
       case 'skill_xp_pct':
         skillXpPct += val;
         break;
-      case 'solar_charge_rate':
-        solarChargeRatePct += val;
-        break;
       case 'overwhelm_trample_pct':
         overwhelmCarryPct += val;
         break;
@@ -314,14 +297,11 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
     }
   }
 
-  const riteDamageMultiplier =
+  const abilityDamageMultiplier =
     (1 + riteBindLvl * 0.007 + (riteBindLvl >= 99 ? 0.35 : 0)) * (1 + atkPct / 100);
-  const riteCooldownMultiplier =
+  const abilityCooldownMultiplier =
     Math.max(0.35, (1 - Math.min(0.45, hastePct / 200)) * (riteBindLvl >= 99 ? 0.75 : 1));
-  const flashCooldownMultiplier =
-    Math.max(0.4, (1 - Math.min(0.4, hastePct / 220)) * (flashLvl >= 99 ? 0.8 : 1));
 
-  // Offline cap: Base 12h + Rites skill scaling (up to +8h) + Sanctuary Shrine (up to +4h) + Relic/Skillcape -> capped cleanly at 24h
   const rawOfflineHours =
     12 +
     ((ritesLvl - 1) / 98) * 8 +
@@ -341,10 +321,6 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
     glimmerMultiplier: 1 + glimmerPct / 100,
     skillXpMultiplier: 1 + skillXpPct / 100,
     guardMitigationPct: Math.min(75, guardMitigationPct),
-    solarChargePerHitBonus,
-    solarChargeRateMultiplier: 1 + solarChargeRatePct / 100,
-    zenithDamageBonusPct,
-    zenithHealPct,
     lethalExecuteBonusPct,
     lifestealPct: Math.min(60, lifestealPct),
     overwhelmCarryPct: Math.min(125, overwhelmCarryPct),
@@ -352,9 +328,8 @@ export function computeSquadModifiers(state: GameState): ComputedSquadModifiers 
     squadRegenPctPerSec,
     nexusRegenPerSec,
     spellEchoChancePct: Math.min(75, spellEchoChancePct),
-    riteDamageMultiplier,
-    riteCooldownMultiplier,
-    flashCooldownMultiplier,
+    abilityDamageMultiplier,
+    abilityCooldownMultiplier,
     maxOfflineHours,
   };
 }
@@ -371,7 +346,12 @@ export function computeEntityCombatStats(
 } {
   const level = owned?.level ?? 1;
   const stars = owned?.stars ?? 1;
-  const growth = (1 + 0.14 * (level - 1)) * (1 + 0.25 * (stars - 1));
+  const duplicates = owned?.duplicates ?? 0;
+  // Duplicate cards pulled from Booster Packs directly power up the Entity (+18% per duplicate!)
+  const growth =
+    (1 + 0.14 * (level - 1)) *
+    (1 + 0.25 * (stars - 1)) *
+    (1 + 0.18 * duplicates);
   const atk = Math.max(1, Math.round(def.baseAtk * growth * mods.atkMultiplier));
   const maxHp = Math.max(10, Math.round(def.baseHp * growth * mods.hpMultiplier));
   const hasteFactor = 1 + mods.hastePct / 100;
@@ -399,7 +379,8 @@ export function computePassiveGlimmerPerSecond(
   state: GameState,
   mods: ComputedSquadModifiers
 ): number {
-  const baseNodeRate = state.glimmerNodeLevel * 2.4 * Math.pow(1.12, Math.max(0, state.glimmerNodeLevel - 1));
+  const baseNodeRate =
+    state.glimmerNodeLevel * 2.4 * Math.pow(1.12, Math.max(0, state.glimmerNodeLevel - 1));
   const owlBonus = (state.moonOwlLevel * MOON_OWL_FAMILIAR.glimmerPerMinutePerLevel) / 60;
   return Math.round((baseNodeRate + owlBonus) * mods.glimmerMultiplier * 10) / 10;
 }
@@ -414,9 +395,6 @@ export function canTriggerAstralConvergence(state: GameState): boolean {
   return state.highestStageReached >= 50 || state.completedChapters.includes(5);
 }
 
-/**
- * Transparent diminishing-returns Prestige formula for Astral Shards.
- */
 export function computePendingAstralShards(state: GameState): number {
   if (!canTriggerAstralConvergence(state)) return 0;
   const effectiveStage = Math.max(10, state.highestStageReached - 35);

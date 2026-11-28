@@ -15,9 +15,10 @@ export const ENTITIES: readonly EntityDefinition[] = [
     critChance: 0.08,
     keywords: ['Guard'],
     signatureTitle: 'Starlight Phalanx',
-    signatureDesc: 'Generates +8 Solar Charge on each strike and intercepts enemy blows in the Frontline.',
+    signatureDesc: 'Intercepts enemy blows in the Frontline with Starlight Guard.',
     lore: 'Clad in armor forged from compressed starlight, the Vanguard stands as the immovable shield of the sun.',
     unlockHint: 'Summoned with Herald Lyra during Sanctuary Onboarding',
+    glimmerUnlockCost: 110,
   },
   {
     id: 'firstlight_scout',
@@ -32,9 +33,10 @@ export const ENTITIES: readonly EntityDefinition[] = [
     critChance: 0.14,
     keywords: ['Evasive'],
     signatureTitle: 'Horizon Recon',
-    signatureDesc: 'Rapid solar strikes that bypass enemy blockers and build +6 Solar Charge.',
+    signatureDesc: 'Rapid solar strikes that bypass enemy blockers with Evasive tempo.',
     lore: 'First across the Helios causeways before the morning bells even toll.',
     unlockHint: 'Awakening Summon or Solari Sun-Citadel drop',
+    glimmerUnlockCost: 110,
   },
   {
     id: 'luminous_guide',
@@ -49,9 +51,10 @@ export const ENTITIES: readonly EntityDefinition[] = [
     critChance: 0.1,
     keywords: ['Shield'],
     signatureTitle: 'Beacon of Dawn',
-    signatureDesc: 'Restores +2 Allied Nexus HP whenever Zenith State triggers.',
+    signatureDesc: 'Projects a dawn barrier that absorbs heavy blows on wave start.',
     lore: 'Her lantern holds an unextinguished spark from the Primordial Nexus.',
     unlockHint: 'Cleared in Ch. 03 or Awakening Summon',
+    glimmerUnlockCost: 320,
   },
   {
     id: 'dawnblade_templar',
@@ -69,6 +72,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Starts every wave with a 20% Max HP Radiant Shield and Guard priority.',
     lore: 'Sworn beneath the Sun-Citadel spire, no shadow crosses while their blade still gleams.',
     unlockHint: 'Awakening Summon or Ch. 06 Campaign Reward',
+    glimmerUnlockCost: 320,
   },
   {
     id: 'solari_spellblade',
@@ -83,9 +87,10 @@ export const ENTITIES: readonly EntityDefinition[] = [
     critChance: 0.18,
     keywords: ['Shield'],
     signatureTitle: 'Incandescent Edge',
-    signatureDesc: 'Deals +30% bonus damage while Allied Nexus has any Shield or Zenith State active.',
+    signatureDesc: 'Deals +30% bonus damage while Allied Nexus has any Shield active.',
     lore: 'Steel tempered in liquid Glimmer conducts both prayer and searing plasma.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 850,
   },
   {
     id: 'emberwing_courier',
@@ -100,9 +105,10 @@ export const ENTITIES: readonly EntityDefinition[] = [
     critChance: 0.2,
     keywords: ['Evasive'],
     signatureTitle: 'Firebird Dive',
-    signatureDesc: 'Blazing tempo striker; crits grant +12 Solar Charge instantly.',
+    signatureDesc: 'Blazing tempo striker with Evasive dive criticals.',
     lore: 'Riders of the Helios Spire soar across fractured abyssal rifts where bridges have fallen.',
     unlockHint: 'Ch. 01 Campaign Unlock or Awakening Summon',
+    glimmerUnlockCost: 850,
   },
   {
     id: 'zenith_inquisitor',
@@ -117,9 +123,10 @@ export const ENTITIES: readonly EntityDefinition[] = [
     critChance: 0.22,
     keywords: ['Shield'],
     signatureTitle: 'Solar Verdict',
-    signatureDesc: 'Strikes for 1.5x damage during Zenith State and purges enemy buffs.',
+    signatureDesc: 'Strikes for 1.5x damage when Allied Nexus has Shield active.',
     lore: 'When the sun reaches its apex, no falsehood survives the Inquisitor’s gaze.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 850,
   },
   {
     id: 'aurora_marshal',
@@ -137,6 +144,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Bolsters all allied Solari units with +12% ATK and absorbs boss cleaves.',
     lore: 'Veteran commander of a hundred Outpost Sieges along the Caldera.',
     unlockHint: 'Ch. 03 Campaign Reward or Awakening Summon',
+    glimmerUnlockCost: 850,
   },
   {
     id: 'pyremaster_lucian',
@@ -151,9 +159,10 @@ export const ENTITIES: readonly EntityDefinition[] = [
     critChance: 0.24,
     keywords: ['Shield', 'Overwhelm'],
     signatureTitle: 'Dawnforge Conflagration',
-    signatureDesc: 'Unleashes searing solar arcs that add +15 Solar Charge and splash trample heat.',
+    signatureDesc: 'Unleashes searing solar arcs that splash Overwhelm heat.',
     lore: 'Master artificer of the Helios Spire Dawnforge whose living pyres temper Relic blades.',
     unlockHint: 'Awakening Summon or Ambergris Crags Mastery',
+    glimmerUnlockCost: 2400,
   },
   {
     id: 'sunfire_colossus',
@@ -171,6 +180,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Massive Overwhelm cleaves; triggers a mini-Solar Flare every 5th strike.',
     lore: 'Wrought from the central monolith of the Dawnforge, awakened only in hours of existential siege.',
     unlockHint: 'Ch. 07 Boss Clear or Sunken Vault of the Dawn Crypt',
+    glimmerUnlockCost: 6500,
   },
 
   // ================= UMBRI (🌑 Court of Graveglass) =================
@@ -187,9 +197,10 @@ export const ENTITIES: readonly EntityDefinition[] = [
     critChance: 0.15,
     keywords: ['Lifesteal'],
     signatureTitle: 'Chittering Tide',
-    signatureDesc: 'Frenzied multi-bites that build Void Harvest stacks swiftly.',
+    signatureDesc: 'Frenzied multi-bites with rapid Lifesteal.',
     lore: 'Born from hairline fractures in the Obsidian Veil, hungry for stray Glimmer.',
     unlockHint: 'Starter Umbri Recruit or Awakening Summon',
+    glimmerUnlockCost: 110,
   },
   {
     id: 'hollow_courtier',
@@ -207,6 +218,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Siphons 12% of damage dealt back into unit and Nexus vitality.',
     lore: 'Behind porcelain masks in the Sepulcher Undercity, whispers cut deeper than daggers.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 110,
   },
   {
     id: 'duskblade_fiend',
@@ -224,6 +236,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Enters each wave in Stealth; opening strike is a guaranteed critical hit.',
     lore: 'By the time its twin obsidian sabers catch the lamplight, the duel is already over.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 320,
   },
   {
     id: 'graveglass_oracle',
@@ -238,9 +251,10 @@ export const ENTITIES: readonly EntityDefinition[] = [
     critChance: 0.18,
     keywords: ['Lifesteal'],
     signatureTitle: 'Mirror of Fate',
-    signatureDesc: 'Amplifies Void Harvest stack scaling and drains boss essence to heal the Nexus.',
+    signatureDesc: 'Drains boss essence with every cast to heal the Allied Nexus.',
     lore: 'She gazes into shards of blackened Nexus glass and speaks the exact hour of every empire’s fall.',
     unlockHint: 'Ch. 04 Campaign Reward or Awakening Summon',
+    glimmerUnlockCost: 850,
   },
   {
     id: 'umbral_assassin',
@@ -258,6 +272,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Opening Stealth ambush deals 2.4x damage; Lethal executes wounded enemies below 35% HP.',
     lore: 'Unseen along the Helios Bridge until steel meets starlight.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 850,
   },
   {
     id: 'void_stalker',
@@ -272,9 +287,10 @@ export const ENTITIES: readonly EntityDefinition[] = [
     critChance: 0.32,
     keywords: ['Stealth', 'Lethal', 'Evasive'],
     signatureTitle: 'Abyssal Predation',
-    signatureDesc: 'Combines Stealth crits and Lethal executes, granting +2 Void Harvest stacks on kill.',
+    signatureDesc: 'Combines Stealth ambush crits and Lethal executes against wounded foes.',
     lore: 'An apex hunter of the Abyssal Rift that steps between heartbeats.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 2400,
   },
   {
     id: 'crypt_lord_malakor',
@@ -292,6 +308,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Undying frontline tank whose Lifesteal heals both himself and the Allied Nexus.',
     lore: 'Warden of the Duskveil Shadow Labyrinth, crowned in ancient Graveglass.',
     unlockHint: 'Duskveil Shadow Labyrinth Crypt or Awakening Summon',
+    glimmerUnlockCost: 2400,
   },
   {
     id: 'the_nightfall_king',
@@ -306,9 +323,10 @@ export const ENTITIES: readonly EntityDefinition[] = [
     critChance: 0.28,
     keywords: ['Lethal', 'Lifesteal', 'Stealth'],
     signatureTitle: 'Eclipse of the Nexus',
-    signatureDesc: 'Reaps +50% bonus execute damage and converts every fallen wave into permanent Void Harvest tempo.',
+    signatureDesc: 'Reaps +50% bonus Lethal execute damage and drains massive Lifesteal.',
     lore: 'Monarch of the Court of Graveglass who seeks to drape all four plates in eternal twilight.',
     unlockHint: 'Ch. 09 Eclipse Raid Boss Clear or Awakening Summon',
+    glimmerUnlockCost: 6500,
   },
 
   // ================= TERRA (🌿 The Rootbound Conclave) =================
@@ -328,6 +346,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Sturdy early Guard unit that reflects 15% of enemy melee hits as Thornbark damage.',
     lore: 'Even the smallest shoot of the World-Tree refuses to yield an inch of sacred soil.',
     unlockHint: 'Starter Terra Recruit or Awakening Summon',
+    glimmerUnlockCost: 110,
   },
   {
     id: 'rootbound_mystic',
@@ -345,6 +364,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Accelerates passive Glimmer Node output by +10% while slotted in the Squad.',
     lore: 'Listeners of the Verdant Fault who channel liquid Glimmer straight from deep taproots.',
     unlockHint: 'Ch. 02 Campaign Unlock or Awakening Summon',
+    glimmerUnlockCost: 110,
   },
   {
     id: 'rootbound_sentry',
@@ -362,6 +382,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Regenerates 2.5% Max HP per second and reinforces Thornbark reflection.',
     lore: 'Centuries of amber resin have hardened their bark beyond forged iron.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 320,
   },
   {
     id: 'granite_behemoth',
@@ -379,6 +400,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Heavy Overwhelm strikes carry excess lethal damage into the next wave.',
     lore: 'When the mountains of the Verdant Fault stir, whole siege lines crumble.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 320,
   },
   {
     id: 'forest_warden',
@@ -396,6 +418,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Plants an Ironwood ward that heals all squadmates for 2% HP/s.',
     lore: 'Guardian of the Ironwood Wilds whose oak staff commands the canopy itself.',
     unlockHint: 'Ch. 05 Campaign Unlock or Awakening Summon',
+    glimmerUnlockCost: 850,
   },
   {
     id: 'stonekin_elder',
@@ -413,6 +436,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Reduces incoming boss damage by 18% and empowers Terra Overwhelm trample.',
     lore: 'Carved with runes predating the Fracturing of the Primordial Nexus.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 850,
   },
   {
     id: 'ancient_moss_drake',
@@ -430,6 +454,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Soars above blockers with Evasive Overwhelm breath.',
     lore: 'Slumbering in Starlight Grove for eras, its wings scatter luminescent healing spores.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 850,
   },
   {
     id: 'ancient_brambleheart',
@@ -447,6 +472,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Reflects 35% of all hits taken back onto bosses as piercing Thornbark damage.',
     lore: 'The living heart of the Rootdeep Primordial Hollow, wreathed in iron-hard briars.',
     unlockHint: 'Rootdeep Primordial Hollow Crypt or Awakening Summon',
+    glimmerUnlockCost: 2400,
   },
   {
     id: 'tectonic_colossus',
@@ -464,6 +490,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Massive Overwhelm shockwaves carry 100% overkill damage directly onto bosses.',
     lore: 'Risen from the chasm of the Verdant Fault, bearing entire forests upon its shoulders.',
     unlockHint: 'Ch. 05 Boss Clear or Rootdeep Crypt',
+    glimmerUnlockCost: 2400,
   },
   {
     id: 'gaia_world_soul',
@@ -481,6 +508,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Boosts Squad Glimmer generation by +35%, heals Allied Nexus, and unleashes Overwhelm blooms.',
     lore: 'The conscious spirit of the living continent, binding fractured plates with roots of pure Glimmer.',
     unlockHint: 'Ch. 06 Campaign Reward or Awakening Summon',
+    glimmerUnlockCost: 6500,
   },
 
   // ================= AETHER (🔮 Architects of Singularity) =================
@@ -500,6 +528,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Projects an indigo phase barrier that stabilizes Aether casters behind it.',
     lore: 'Anchored to the Chronos Ring to keep drifting dimensional shards in phase.',
     unlockHint: 'Starter Aether Recruit or Awakening Summon',
+    glimmerUnlockCost: 110,
   },
   {
     id: 'voltage_savant',
@@ -517,6 +546,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'High-tempo lightning bolts that shave 0.2s off active Rite cooldowns on crit.',
     lore: 'To the Savants of the Astral Spire, lightning is merely an unsolved equation.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 110,
   },
   {
     id: 'prism_courier',
@@ -534,6 +564,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Grants +8% Attack Haste to adjacent allies and evades glancing blows.',
     lore: 'Skating along bent lightbeams, she delivers sealed theorems before they are written.',
     unlockHint: 'Ch. 01 Unlock or Awakening Summon',
+    glimmerUnlockCost: 320,
   },
   {
     id: 'astral_cartographer',
@@ -551,6 +582,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Increases Leyline Anomaly spawn frequency and Glimmer yield by +15%.',
     lore: 'Mapping constellations that shift every time the Fractured Nexus pulses.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 320,
   },
   {
     id: 'mind_sculptor',
@@ -568,6 +600,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: '15% chance on hit to micro-freeze enemy attack timers for 0.4s.',
     lore: 'Thought itself is malleable clay within the Chronos Ring.',
     unlockHint: 'Awakening Summon',
+    glimmerUnlockCost: 850,
   },
   {
     id: 'nexus_weaver',
@@ -585,6 +618,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Adds +12% Spell Echo chance for equipped Rites and Flashes to double-cast free.',
     lore: 'Threading raw Glimmer filaments back into coherent reality.',
     unlockHint: 'Ch. 02 Campaign Reward or Awakening Summon',
+    glimmerUnlockCost: 850,
   },
   {
     id: 'chronomancer_sage',
@@ -602,6 +636,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Grants +15% Global Cooldown Haste and +15% Spell Echo probability.',
     lore: 'Master of the Chronocore Citadel who has fought the Season 1 Finale across a thousand timelines.',
     unlockHint: 'Ch. 08 Campaign Reward or Awakening Summon',
+    glimmerUnlockCost: 2400,
   },
   {
     id: 'rift_titan',
@@ -619,6 +654,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Absorbs heavy boss strikes behind phase shields while cleaving rifts.',
     lore: 'Summoned from the horizon of a collapsing star-gate to guard the Astral Spire.',
     unlockHint: 'Fractured Chrono-Archive Crypt or Awakening Summon',
+    glimmerUnlockCost: 2400,
   },
   {
     id: 'singularity_engine',
@@ -636,6 +672,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Every Spell Echo Unleashes an Astral Nova for 200% ATK.',
     lore: 'The crowning machination of the Architects—a self-sustaining miniature Nexus.',
     unlockHint: 'Ch. 10 Astral Convergence Unlock or Awakening Summon',
+    glimmerUnlockCost: 6500,
   },
   {
     id: 'void_leviathan',
@@ -653,6 +690,7 @@ export const ENTITIES: readonly EntityDefinition[] = [
     signatureDesc: 'Colossal rift apex predator dealing crushing Evasive + Overwhelm damage.',
     lore: 'Swimming between the Chronos Ring and the Abyssal Rift, it swallows whole airships whole.',
     unlockHint: 'Ch. 08 Boss Clear or Fractured Chrono-Archive Crypt',
+    glimmerUnlockCost: 6500,
   },
 ];
 

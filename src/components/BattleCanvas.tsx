@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from 'react';
-import { Sparkles, Shield, Zap } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { MapPin, Package, Shield, Sparkles, Zap } from 'lucide-react';
 import { ENTITIES_BY_ID } from '../game/catalog/entities';
 import { FACTIONS } from '../game/catalog/factions';
 import { MYTHIC_CRYPTS, WORLD_ZONES_BY_ID } from '../game/catalog/worldAtlas';
+import { WAVES_PER_PACK } from '../game/engine';
 import type { FactionId, GameState } from '../types/game';
 import { FACTION_EMBLEMS, OFFICIAL_LOGOS } from '../utils/blobAssets';
 import { formatNumber } from '../utils/format';
@@ -12,6 +13,9 @@ import { UnitPortrait } from './UnitPortrait';
 interface BattleCanvasProps {
   state: GameState;
   onClaimAnomaly: () => void;
+  onTapEnemy: () => void;
+  onOpenAreaModal: () => void;
+  onQuickOpenPack: () => void;
 }
 
 interface Particle {
@@ -24,8 +28,16 @@ interface Particle {
   phase: number;
 }
 
-export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomaly }) => {
+export const BattleCanvas: React.FC<BattleCanvasProps> = ({
+  state,
+  onClaimAnomaly,
+  onTapEnemy,
+  onOpenAreaModal,
+  onQuickOpenPack,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [tapPulse, setTapPulse] = useState(false);
+
   const zone = WORLD_ZONES_BY_ID[state.currentZoneId];
   const activeCrypt = state.activeKeystone
     ? MYTHIC_CRYPTS.find((c) => c.id === state.activeKeystone!.cryptId)
@@ -35,7 +47,6 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
     ? activeCrypt.faction
     : zone?.faction ?? 'Solari';
   const factionTheme = FACTIONS[biomeFaction];
-  const isZenith = state.zenithRemainingMs > 0;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -65,11 +76,9 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      // Faction-tinted atmospheric weather
-      if (biomeFaction === 'Solari' || isZenith) {
-        // Diagonal golden sunbeams
+      if (biomeFaction === 'Solari') {
         const beamGrad = ctx.createLinearGradient(0, 0, w * 0.7, h);
-        beamGrad.addColorStop(0, isZenith ? 'rgba(245, 158, 11, 0.28)' : 'rgba(245, 158, 11, 0.14)');
+        beamGrad.addColorStop(0, 'rgba(245, 158, 11, 0.16)');
         beamGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
         ctx.fillStyle = beamGrad;
         ctx.beginPath();
@@ -80,14 +89,12 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
         ctx.closePath();
         ctx.fill();
       } else if (biomeFaction === 'Umbri') {
-        // Abyssal Graveglass mist along floor
         const mistGrad = ctx.createLinearGradient(0, h * 0.45, 0, h);
         mistGrad.addColorStop(0, 'rgba(155, 48, 255, 0)');
         mistGrad.addColorStop(1, 'rgba(168, 85, 247, 0.22)');
         ctx.fillStyle = mistGrad;
         ctx.fillRect(0, h * 0.45, w, h * 0.55);
       } else if (biomeFaction === 'Aether') {
-        // Singularity leyline arc
         ctx.strokeStyle = 'rgba(6, 182, 212, 0.22)';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -99,7 +106,6 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
         ctx.stroke();
       }
 
-      // Update & draw ambient biome particles
       for (const p of particles) {
         p.x += p.vx + Math.sin(time * 0.001 + p.phase) * 0.00018;
         p.y += p.vy;
@@ -111,7 +117,7 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
         const py = p.y * h;
         ctx.beginPath();
         ctx.arc(px, py, p.size, 0, Math.PI * 2);
-        ctx.fillStyle = isZenith ? '#FDE68A' : factionTheme.primaryHex;
+        ctx.fillStyle = factionTheme.primaryHex;
         ctx.globalAlpha = p.alpha * (0.65 + 0.35 * Math.sin(time * 0.003 + p.phase));
         ctx.fill();
       }
@@ -122,9 +128,8 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
 
     animId = window.requestAnimationFrame(render);
     return () => window.cancelAnimationFrame(animId);
-  }, [biomeFaction, factionTheme.primaryHex, isZenith]);
+  }, [biomeFaction, factionTheme.primaryHex]);
 
-  // Enemy display info (Zone wave/boss OR Mythic Keystone Boss)
   const targetName = activeCrypt ? activeCrypt.bossName : state.activeEnemy.name;
   const targetAwk = activeCrypt ? activeCrypt.bossAwkCode : state.activeEnemy.awkCode;
   const targetCurHp = state.activeKeystone ? state.activeKeystone.bossHp : state.activeEnemy.currentHp;
@@ -132,9 +137,14 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
   const targetHpPct = Math.max(0, Math.min(100, (targetCurHp / Math.max(1, targetMaxHp)) * 100));
   const isBossTarget = Boolean(activeCrypt || state.activeEnemy.isBoss);
 
+  const handleEnemyTap = () => {
+    setTapPulse(true);
+    onTapEnemy();
+    window.setTimeout(() => setTapPulse(false), 110);
+  };
+
   return (
-    <div className="relative w-full h-56 sm:h-64 rounded-2xl overflow-hidden border border-nexus-border bg-nexus-void shadow-2xl select-none">
-      {/* Subtle Hero Backdrop Parallax Layer */}
+    <div className="relative w-full h-60 sm:h-64 rounded-2xl overflow-hidden border border-nexus-border bg-nexus-void shadow-2xl select-none">
       <img
         src={OFFICIAL_LOGOS.heroBackdrop}
         alt=""
@@ -148,25 +158,30 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
         }}
       />
 
-      {/* Live 60fps Weather & Leyline Canvas */}
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
 
-      {/* Top Stage Banner: Zone / Wave / Keystone Timer */}
-      <div className="relative z-10 flex items-center justify-between px-3 py-2 bg-slate-950/65 backdrop-blur-md border-b border-white/10 text-xs">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* Top Stage Banner: Area Switcher Trigger + Wave + Pack Progress + DPS */}
+      <div className="relative z-10 flex items-center justify-between gap-2 px-3 py-2 bg-slate-950/70 backdrop-blur-md border-b border-white/10 text-xs">
+        <button
+          type="button"
+          onClick={onOpenAreaModal}
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-cyan-400/35 text-slate-100 transition min-w-0 shadow-sm"
+          title="Open World Atlas Area Switcher"
+        >
           <img
             src={FACTION_EMBLEMS[biomeFaction].png}
             alt={biomeFaction}
             className="w-4 h-4 object-contain shrink-0"
           />
-          <span className="font-display font-bold text-slate-100 truncate">
+          <span className="font-display font-bold truncate">
             {activeCrypt
               ? `${activeCrypt.name} (+${state.activeKeystone?.keystoneLevel})`
               : zone?.name ?? 'Sanctuary Haven'}
           </span>
-        </div>
+          <MapPin className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+        </button>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {state.activeKeystone ? (
             <span className="px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200 font-mono font-semibold">
               {(state.activeKeystone.remainingMs / 1000).toFixed(1)}s
@@ -179,27 +194,43 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
                   : 'bg-slate-800/80 border-white/10 text-slate-300'
               }`}
             >
-              {state.activeEnemy.isBoss ? '👑 BOSS WAVE 10/10' : `Wave ${state.currentWave}/10`}
+              {state.activeEnemy.isBoss ? '👑 BOSS 10/10' : `W${state.currentWave}/10`}
             </span>
           )}
+
+          {/* Booster Pack Progress / Quick Open */}
+          {state.awakeningPacks > 0 ? (
+            <button
+              type="button"
+              onClick={onQuickOpenPack}
+              className="px-2 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-mono font-extrabold text-[11px] flex items-center gap-1 animate-pulse shadow"
+              title="Open Awakening Booster Pack!"
+            >
+              <Package className="w-3 h-3" />
+              <span>Open ({state.awakeningPacks})</span>
+            </button>
+          ) : (
+            <span
+              className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-amber-200 font-mono text-[10px] flex items-center gap-1"
+              title={`Earn +1 Awakening Booster Pack every ${WAVES_PER_PACK} waves`}
+            >
+              <Package className="w-3 h-3" />
+              <span>
+                {state.wavesSinceLastPack}/{WAVES_PER_PACK}
+              </span>
+            </span>
+          )}
+
           <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-cyan-200 font-mono">
-            <Zap className="w-3 h-3" /> {formatNumber(state.displayedDps)} DPS
+            <Zap className="w-3 h-3" /> {formatNumber(state.displayedDps)}
           </span>
         </div>
       </div>
 
-      {/* Zenith State Banner */}
-      {isZenith && (
-        <div className="absolute top-10 left-1/2 -translate-x-1/2 z-20 px-3 py-0.5 rounded-full bg-amber-500/90 text-slate-950 font-display font-extrabold text-[11px] tracking-wider shadow-[0_0_20px_rgba(245,158,11,0.9)] animate-pulse">
-          ☀️ ZENITH STATE ACTIVE · {(state.zenithRemainingMs / 1000).toFixed(1)}s
-        </div>
-      )}
-
-      {/* Main Battlefield Stage: Left Squad & Nexus vs Right Enemy/Boss */}
-      <div className="relative z-10 h-[calc(100%-38px)] flex items-center justify-between px-3 sm:px-6">
-        {/* LEFT: Allied Nexus Monolith + 4-Unit Formation */}
+      {/* Main Battlefield Stage */}
+      <div className="relative z-10 h-[calc(100%-42px)] flex items-center justify-between px-3 sm:px-6">
+        {/* LEFT: Allied Nexus Monolith + Squad Formation */}
         <div className="flex items-center gap-2 sm:gap-3">
-          {/* Canonical 30-HP+ Nexus Monolith */}
           <div className="flex flex-col items-center">
             <div className="relative w-10 h-14 sm:w-12 sm:h-16 rounded-xl bg-gradient-to-b from-cyan-500/25 via-slate-900 to-amber-500/20 border border-cyan-400/40 flex flex-col items-center justify-center shadow-[0_0_15px_rgba(6,182,212,0.35)]">
               <GlimmerCrystalIcon size={22} className="animate-float-gentle" />
@@ -224,7 +255,6 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
             </span>
           </div>
 
-          {/* Squad Champions */}
           <div className="grid grid-cols-2 gap-1.5 sm:gap-2">
             {state.combatUnits.map((unit) => {
               const def = ENTITIES_BY_ID[unit.entityId];
@@ -264,13 +294,13 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
           </div>
         </div>
 
-        {/* CENTER: Clickable Leyline Anomaly (Active Play Bonus!) */}
+        {/* CENTER: Clickable Leyline Anomaly */}
         {state.leylineAnomaly && (
           <button
             type="button"
             onClick={onClaimAnomaly}
             className="z-30 group flex flex-col items-center justify-center p-2 rounded-full bg-cyan-500/20 hover:bg-cyan-400/30 active:scale-95 border-2 border-cyan-300 shadow-[0_0_24px_rgba(6,182,212,0.85)] animate-bounce transition"
-            title="Tap Leyline Anomaly for bonus Glimmer & Solar Charge!"
+            title="Tap Leyline Anomaly for bonus Glimmer!"
           >
             <Sparkles className="w-5 h-5 text-amber-200" />
             <span className="text-[9px] font-mono font-extrabold text-cyan-100 whitespace-nowrap">
@@ -279,13 +309,20 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
           </button>
         )}
 
-        {/* RIGHT: Active Enemy / Zone Boss / Mythic Boss */}
-        <div className="flex flex-col items-end">
+        {/* RIGHT: Interactive Tap-to-Strike Enemy / Boss */}
+        <button
+          type="button"
+          onClick={handleEnemyTap}
+          className="group flex flex-col items-end text-right focus:outline-none active:scale-95 transition-transform"
+          title="Tap to Strike Enemy!"
+        >
           <div
             className={`relative p-1.5 rounded-2xl bg-slate-950/80 border-2 transition-all ${
+              tapPulse ? 'scale-95 brightness-125 border-amber-300' : ''
+            } ${
               isBossTarget
                 ? 'border-rose-500/70 shadow-[0_0_24px_rgba(244,63,94,0.4)]'
-                : 'border-white/20'
+                : 'border-white/25 group-hover:border-cyan-400/70'
             }`}
           >
             <UnitPortrait
@@ -300,14 +337,12 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
                 FROZEN
               </span>
             )}
-            {state.activeEnemy.isCastingBossSkill && !state.activeKeystone && (
-              <span className="absolute -top-2 right-1 px-1.5 py-0.5 rounded bg-rose-600 text-white font-bold text-[9px] animate-pulse">
-                CASTING!
-              </span>
-            )}
+            <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.2 rounded-full bg-slate-900/95 border border-white/20 text-[8px] font-mono font-bold text-amber-200 whitespace-nowrap">
+              TAP TO HIT
+            </span>
           </div>
 
-          <div className="mt-1.5 w-28 sm:w-36 text-right">
+          <div className="mt-2 w-28 sm:w-36 text-right">
             <div className="text-[11px] font-display font-bold text-slate-100 truncate">
               {targetName}
             </div>
@@ -325,10 +360,10 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
               {formatNumber(Math.max(0, targetCurHp))} / {formatNumber(targetMaxHp)} HP
             </div>
           </div>
-        </div>
+        </button>
       </div>
 
-      {/* Floating Damage, Crit, Glimmer, Overwhelm & Spell Echo Numbers */}
+      {/* Floating Damage, Crit, Glimmer, Overwhelm & Faction Ability Numbers */}
       <div className="absolute inset-0 pointer-events-none z-20 overflow-hidden">
         {state.floatingTexts.map((ft) => {
           const colorCls =
@@ -336,11 +371,13 @@ export const BattleCanvas: React.FC<BattleCanvasProps> = ({ state, onClaimAnomal
               ? 'text-amber-300 text-sm font-extrabold drop-shadow-[0_2px_6px_rgba(245,158,11,0.9)]'
               : ft.kind === 'glimmer'
                 ? 'text-cyan-300 text-xs font-bold'
-                : ft.kind === 'zenith'
-                  ? 'text-amber-200 text-sm font-display font-extrabold'
+                : ft.kind === 'ability'
+                  ? 'text-amber-200 text-xs font-display font-extrabold'
                   : ft.kind === 'overwhelm'
                     ? 'text-emerald-300 text-xs font-extrabold'
-                    : 'text-white/90 text-xs font-semibold';
+                    : ft.kind === 'echo'
+                      ? 'text-cyan-200 text-xs font-extrabold'
+                      : 'text-white/90 text-xs font-semibold';
           return (
             <div
               key={ft.id}

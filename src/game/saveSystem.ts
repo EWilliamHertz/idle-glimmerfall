@@ -103,6 +103,7 @@ export function migrateSavePayload(raw: unknown, nowMs = Date.now()): GameState 
     lifetimeAstralShards: Math.max(0, legacy.lifetimeAstralShards ?? 0),
     convergenceCount: Math.max(0, legacy.convergenceCount ?? 0),
     awakeningPacks: Math.max(0, legacy.awakeningPacks ?? baseline.awakeningPacks),
+    wavesSinceLastPack: Math.max(0, Math.min(4, legacy.wavesSinceLastPack ?? 0)),
     siegeHonor: Math.max(0, legacy.siegeHonor ?? 0),
 
     glimmerNodeLevel: Math.max(1, legacy.glimmerNodeLevel ?? 1),
@@ -115,23 +116,17 @@ export function migrateSavePayload(raw: unknown, nowMs = Date.now()): GameState 
         ? [legacy.equippedRelics[0] ?? null, legacy.equippedRelics[1] ?? null]
         : [null, null],
     sanctuaryRelicId: legacy.sanctuaryRelicId ?? null,
-    equippedRiteId: legacy.equippedRiteId ?? 'soul_drain',
-    equippedFlashId: legacy.equippedFlashId ?? 'flare_strike',
 
-    ownedEntities: {
-      ...baseline.ownedEntities,
-      ...(legacy.ownedEntities ?? {}),
-    },
+    ownedEntities: Object.fromEntries(
+      Object.entries({
+        ...baseline.ownedEntities,
+        ...(legacy.ownedEntities ?? {}),
+      }).map(([k, v]) => [k, { ...v, duplicates: v.duplicates ?? 0 }])
+    ),
     ownedRelics: {
       ...baseline.ownedRelics,
       ...(legacy.ownedRelics ?? {}),
     },
-    unlockedRites: Array.isArray(legacy.unlockedRites)
-      ? Array.from(new Set(['soul_drain', ...legacy.unlockedRites]))
-      : baseline.unlockedRites,
-    unlockedFlashes: Array.isArray(legacy.unlockedFlashes)
-      ? Array.from(new Set(['flare_strike', ...legacy.unlockedFlashes]))
-      : baseline.unlockedFlashes,
     collectedAwkCards,
     unlockedTuckboxes: Array.isArray(legacy.unlockedTuckboxes)
       ? Array.from(new Set(['awk_first_edition_solari', ...legacy.unlockedTuckboxes]))

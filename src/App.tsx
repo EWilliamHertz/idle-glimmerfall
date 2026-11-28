@@ -14,6 +14,8 @@ import { LYRA_ONBOARDING_STEPS } from './game/catalog/chapters';
 import { MYTHIC_CRYPTS, WORLD_ZONES_BY_ID } from './game/catalog/worldAtlas';
 import {
   assignEntityToSquadSlot,
+  buyRelicWithGlimmer,
+  castFactionAbility,
   claimDailyBounty,
   claimLeylineAnomaly,
   completeStoryChapter,
@@ -27,8 +29,10 @@ import {
   simulateTick,
   startMythicKeystoneRun,
   summonChampionWithGlimmer,
+  tapStrikeEnemy,
   TICK_MS,
   unlockConstellationRank,
+  unlockEntityWithGlimmer,
   upgradeGlimmerNode,
   upgradeMoonOwlFamiliar,
   upgradeOwnedEntity,
@@ -36,7 +40,14 @@ import {
   type SiegeBattleReport,
 } from './game/engine';
 import { loadStateFromStorage, saveStateToStorage } from './game/saveSystem';
-import type { GameState, MobileTabId, OfflineSummary, SkillId } from './types/game';
+import type {
+  FactionId,
+  GameState,
+  MobileTabId,
+  OfflineSummary,
+  PackPullResult,
+  SkillId,
+} from './types/game';
 import { audioController } from './utils/audioController';
 import { syncAwkManifestFromBlob } from './utils/blobAssets';
 
@@ -72,17 +83,15 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<MobileTabId>('battle');
   const [showSystemModal, setShowSystemModal] = useState(false);
   const [lastSiegeReport, setLastSiegeReport] = useState<SiegeBattleReport | null>(null);
-  const [lastOpenedPackCodes, setLastOpenedPackCodes] = useState<string[]>([]);
+  const [lastOpenedPackPulls, setLastOpenedPackPulls] = useState<PackPullResult[]>([]);
 
   const stateRef = useRef(state);
   stateRef.current = state;
 
-  // Hydrate live 322-card AWK manifest from Vercel Blob on mount
   useEffect(() => {
     syncAwkManifestFromBlob().catch(() => {});
   }, []);
 
-  // Unlock Web Audio & OST on first pointer/keyboard gesture
   useEffect(() => {
     const unlock = () => {
       audioController.unlockOnUserGesture();
@@ -95,7 +104,6 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Sync audio preferences & biome-matched OST track
   useEffect(() => {
     audioController.configure({
       muted: state.audioMuted,
@@ -122,7 +130,6 @@ export const App: React.FC = () => {
     state.activeKeystone,
   ]);
 
-  // Fixed-timestep 100ms deterministic simulation loop (decoupled from React render rate)
   useEffect(() => {
     let lastTime = performance.now();
     let accumulator = 0;
@@ -137,7 +144,6 @@ export const App: React.FC = () => {
 
       let steps = 0;
       let working = stateRef.current;
-      const prevZenith = working.zenithRemainingMs;
       const prevSkillSum = Object.values(working.skills).reduce((s, v) => s + v.level, 0);
 
       while (accumulator >= TICK_MS && steps < 25) {
@@ -146,13 +152,9 @@ export const App: React.FC = () => {
         steps++;
       }
 
-      if (prevZenith <= 0 && working.zenithRemainingMs > 0) {
-        audioController.playSfx('zenith');
-      } else {
-        const afterSkillSum = Object.values(working.skills).reduce((s, v) => s + v.level, 0);
-        if (afterSkillSum > prevSkillSum) {
-          audioController.playSfx('levelup');
-        }
+      const afterSkillSum = Object.values(working.skills).reduce((s, v) => s + v.level, 0);
+      if (afterSkillSum > prevSkillSum) {
+        audioController.playSfx('levelup');
       }
 
       setState(working);
@@ -161,7 +163,6 @@ export const App: React.FC = () => {
     return () => window.clearInterval(interval);
   }, []);
 
-  // Debounced auto-save every 4 seconds + on pagehide/beforeunload
   useEffect(() => {
     const saveTimer = window.setInterval(() => {
       saveStateToStorage(stateRef.current, Date.now());
@@ -178,10 +179,19 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Handlers
   const handleClaimAnomaly = useCallback(() => {
     audioController.playSfx('glimmer');
     setState((prev) => claimLeylineAnomaly(prev));
+  }, []);
+
+  const handleTapEnemy = useCallback(() => {
+    audioController.playSfx('hit');
+    setState((prev) => tapStrikeEnemy(prev));
+  }, []);
+
+  const handleCastFactionAbility = useCallback((faction: FactionId) => {
+    audioController.playSfx('rite');
+    setState((prev) => castFactionAbility(prev, faction));
   }, []);
 
   const handleSelectZone = useCallback((zoneId: string, switchToBattle = false) => {
@@ -200,12 +210,15 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  const handleOpenPack = useCallback(() => {
+  const handleOpenPack = useCallback((jumpToVault = false) => {
     setState((prev) => {
       const res = openAwakeningPack(prev);
-      if (res.drawnCodes.length > 0) {
+      if (res.pulls.length > 0) {
         audioController.playSfx('levelup');
-        setLastOpenedPackCodes(res.drawnCodes);
+        setLastOpenedPackPulls(res.pulls);
+        if (jumpToVault) {
+          setActiveTab('codex');
+        }
       }
       return res.nextState;
     });
@@ -227,7 +240,6 @@ export const App: React.FC = () => {
 
   return (
     <div className="h-[100dvh] w-full flex flex-col bg-nexus-void text-slate-100 overflow-hidden">
-      {/* Persistent Top HUD */}
       <TopHudBar
         state={state}
         onToggleMute={() => setState((s) => ({ ...s, audioMuted: !s.audioMuted }))}
@@ -235,7 +247,6 @@ export const App: React.FC = () => {
         onSelectTab={setActiveTab}
       />
 
-      {/* Main Content Area: Mobile Single-Tab Scroll | Desktop Command Deck Split */}
       <main className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 pt-3 pb-20 xl:pb-4 max-w-[1600px] w-full mx-auto">
         <OnboardingBanner
           state={state}
@@ -272,7 +283,6 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        {/* Responsive Grid: On XL screens, BattleTab stays live on the Left while Active Module renders on Right */}
         <div className="xl:grid xl:grid-cols-12 xl:gap-4 items-start">
           {/* Left Column (Always visible on XL, visible when activeTab === 'battle' on Mobile/Tablet) */}
           <div
@@ -283,7 +293,10 @@ export const App: React.FC = () => {
             <BattleTab
               state={state}
               onClaimAnomaly={handleClaimAnomaly}
+              onTapEnemy={handleTapEnemy}
+              onCastFactionAbility={handleCastFactionAbility}
               onSelectZone={(zId) => handleSelectZone(zId, false)}
+              onQuickOpenPack={() => handleOpenPack(true)}
             />
           </div>
 
@@ -305,6 +318,11 @@ export const App: React.FC = () => {
                   <SquadTab
                     state={state}
                     onSummonChampion={handleSummonChampion}
+                    onQuickOpenPack={() => handleOpenPack(true)}
+                    onUnlockEntity={(id) => {
+                      audioController.playSfx('levelup');
+                      setState((s) => unlockEntityWithGlimmer(s, id));
+                    }}
                     onUpgradeEntity={(id) => {
                       audioController.playSfx('hit');
                       setState((s) => upgradeOwnedEntity(s, id));
@@ -317,17 +335,13 @@ export const App: React.FC = () => {
                       audioController.playSfx('glimmer');
                       setState((s) => equipRelicInSlot(s, slot, relicId));
                     }}
+                    onBuyRelic={(relicId) => {
+                      audioController.playSfx('levelup');
+                      setState((s) => buyRelicWithGlimmer(s, relicId));
+                    }}
                     onCraftRelic={(relicId) => {
                       audioController.playSfx('levelup');
                       setState((s) => craftOrUpgradeRelicDirect(s, relicId));
-                    }}
-                    onEquipRite={(riteId) => {
-                      audioController.playSfx('rite');
-                      setState((s) => ({ ...s, equippedRiteId: riteId }));
-                    }}
-                    onEquipFlash={(flashId) => {
-                      audioController.playSfx('crit');
-                      setState((s) => ({ ...s, equippedFlashId: flashId }));
                     }}
                   />
                 )}
@@ -389,8 +403,8 @@ export const App: React.FC = () => {
                 {activeTab === 'codex' && (
                   <CodexVaultTab
                     state={state}
-                    lastOpenedPackCodes={lastOpenedPackCodes}
-                    onOpenPack={handleOpenPack}
+                    lastOpenedPackPulls={lastOpenedPackPulls}
+                    onOpenPack={() => handleOpenPack(false)}
                     onSelectOstTrack={(track) =>
                       setState((s) => ({ ...s, selectedOstOverride: track }))
                     }
@@ -429,7 +443,6 @@ export const App: React.FC = () => {
         </div>
       </nav>
 
-      {/* Modals */}
       {offlineSummary && (
         <OfflineModal summary={offlineSummary} onClose={() => setOfflineSummary(null)} />
       )}

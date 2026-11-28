@@ -10,14 +10,14 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
     mangaDistrict: 'The Helios Spire',
     mmoBastion: 'Solari Sun-Citadel',
     identitySummary:
-      'Frontline bulwarks, damage absorption shields, and Solar Charge buildup. Reaching 100 Solar Charge triggers Zenith State (+25% squad damage & heals the allied Nexus).',
+      'Frontline bulwarks, damage absorption shields, and Decree of the Sun strikes that fortify your Allied Nexus.',
     synergy2Piece: {
       label: 'Dawnforge Aegis (2)',
-      description: '+18% Max HP, +6 Solar Charge per attack, and Allied Nexus gains +15% Shield Barrier on wave start.',
+      description: '+18% Max HP, +12% Guard Mitigation, and Allied Nexus gains +15% Shield Barrier on wave start.',
     },
     synergy4Piece: {
       label: 'Ascendant Helios (4)',
-      description: '+40% Max HP, +12 Solar Charge per attack, and Zenith State bonus rises to +40% Squad Damage & +25% Nexus Heal.',
+      description: '+40% Max HP, +24% Guard Mitigation, and Allied Nexus gains +30% Shield Barrier on wave start.',
     },
   },
   Umbri: {
@@ -29,14 +29,14 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
     mangaDistrict: 'The Obsidian Veil',
     mmoBastion: 'Umbri Sepulcher Undercity',
     identitySummary:
-      'Opening Stealth ambush criticals, Lethal execute multipliers against wounded foes (<35% HP), Lifesteal essence drain, and Void Harvest scaling as enemies fall.',
+      'Opening Stealth ambush criticals, Lethal execute multipliers against wounded foes (<35% HP), and Lifesteal essence drain.',
     synergy2Piece: {
       label: 'Graveglass Ambush (2)',
       description: '+15% Crit Chance, +25% Lethal Execute damage vs. foes below 35% HP, and +8% Lifesteal to Allied Nexus.',
     },
     synergy4Piece: {
       label: 'Sovereign Eclipse (4)',
-      description: '+30% Crit Chance, +60% Lethal Execute damage, +15% Lifesteal, and Void Harvest stacks grant +2% Squad ATK each (up to +50%).',
+      description: '+30% Crit Chance, +60% Lethal Execute damage, +15% Lifesteal, and +25% Squad ATK.',
     },
   },
   Terra: {
@@ -48,7 +48,7 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
     mangaDistrict: 'The Verdant Fault',
     mmoBastion: 'Terra Ironwood Wilds',
     identitySummary:
-      'Overwhelm tramples excess lethal damage onto the next wave/boss, living root regeneration, Thornbark damage reflection, and accelerated Glimmer Node extraction.',
+      'Overwhelm tramples excess lethal damage onto the next wave/boss, living root regeneration, Thornbark reflection, and accelerated Glimmer Node extraction.',
     synergy2Piece: {
       label: 'Leyline Roots (2)',
       description: '55% Overwhelm trample carry, +20% Thornbark reflection, and +20% Glimmer Node passive Resonance.',
@@ -67,14 +67,14 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
     mangaDistrict: 'The Chronos Ring',
     mmoBastion: 'Aether Astral Spire',
     identitySummary:
-      'Evasive units bypass enemy Guard blockers, global cooldown haste, temporal stasis/freeze, and Spell Echo (% chance to double-cast equipped Rites and Flashes for free).',
+      'Evasive units bypass enemy Guard blockers, global cooldown haste, temporal stasis/freeze, and Spell Echo (% chance to double-cast Faction Abilities for free).',
     synergy2Piece: {
       label: 'Chronos Slipstream (2)',
-      description: '+16% Attack & Cooldown Haste, +22% Spell Echo free double-cast chance on Rites & Flashes.',
+      description: '+16% Attack & Cooldown Haste, +22% Spell Echo free double-cast chance on Faction Abilities.',
     },
     synergy4Piece: {
       label: 'Singularity Convergence (4)',
-      description: '+32% Attack & Cooldown Haste, +45% Spell Echo chance, and Rites freeze enemy attack timers for 1.5s.',
+      description: '+32% Attack & Cooldown Haste, +45% Spell Echo chance, and Faction Abilities freeze enemy attack timers for 1.5s.',
     },
   },
 };

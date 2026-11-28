@@ -3,7 +3,7 @@ import { BookOpen, Box, Disc3, Music, PackageOpen, Search, Sparkles, X } from 'l
 import { STORY_CHAPTERS } from '../game/catalog/chapters';
 import { FACTION_ORDER } from '../game/catalog/factions';
 import { COLLECTOR_TUCKBOXES } from '../game/catalog/loadout';
-import type { FactionId, GameState } from '../types/game';
+import type { FactionId, GameState, PackPullResult } from '../types/game';
 import {
   FACTION_EMBLEMS,
   getAllAwkCards,
@@ -17,14 +17,14 @@ import { FACTION_BADGE_CLASSES } from '../utils/format';
 
 interface CodexVaultTabProps {
   state: GameState;
-  lastOpenedPackCodes: string[];
+  lastOpenedPackPulls: PackPullResult[];
   onOpenPack: () => void;
   onSelectOstTrack: (trackFile: string | null) => void;
 }
 
 export const CodexVaultTab: React.FC<CodexVaultTabProps> = ({
   state,
-  lastOpenedPackCodes,
+  lastOpenedPackPulls,
   onOpenPack,
   onSelectOstTrack,
 }) => {
@@ -113,27 +113,41 @@ export const CodexVaultTab: React.FC<CodexVaultTabProps> = ({
           </section>
 
           {/* Recently Opened 5-Card Pack Reveal */}
-          {lastOpenedPackCodes.length > 0 && (
+          {lastOpenedPackPulls.length > 0 && (
             <section className="rounded-2xl bg-nexus-panel border border-cyan-400/40 p-3">
               <div className="text-xs font-display font-bold text-cyan-200 mb-2">
-                ✨ Latest Booster Pull (Tap any card to inspect full lore):
+                ✨ Latest Booster Pull (Duplicates power up your Entities & Relics!):
               </div>
-              <div className="grid grid-cols-5 gap-2">
-                {lastOpenedPackCodes.map((code, idx) => {
-                  const card = getCardByCode(code);
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {lastOpenedPackPulls.map((pull, idx) => {
+                  const card = getCardByCode(pull.code);
                   if (!card) return null;
                   return (
                     <button
-                      key={`${code}-${idx}`}
+                      key={`${pull.code}-${idx}`}
                       type="button"
                       onClick={() => setInspectedCard(card)}
-                      className="group relative aspect-[5/7] rounded-xl overflow-hidden border border-amber-300/50 shadow-lg hover:scale-105 transition"
+                      className="group relative aspect-[5/7] rounded-xl overflow-hidden border border-amber-300/50 shadow-lg hover:scale-105 transition text-left"
                     >
                       <img
                         src={card.framed_card_url}
                         alt={card.name}
                         className="w-full h-full object-cover"
                       />
+                      <span
+                        className={`absolute top-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase shadow ${
+                          pull.isNew
+                            ? 'bg-emerald-400 text-slate-950'
+                            : 'bg-amber-400 text-slate-950'
+                        }`}
+                      >
+                        {pull.isNew ? 'NEW!' : 'DUPE +PWR'}
+                      </span>
+                      {pull.duplicateUpgradeLabel && (
+                        <div className="absolute inset-x-0 bottom-0 bg-slate-950/90 px-1.5 py-1 text-[9px] font-mono text-amber-200 leading-tight border-t border-amber-400/30">
+                          {pull.duplicateUpgradeLabel}
+                        </div>
+                      )}
                     </button>
                   );
                 })}

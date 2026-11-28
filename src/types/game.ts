@@ -54,6 +54,22 @@ export interface FactionDefinition {
   };
 }
 
+export interface FactionAbilityDefinition {
+  faction: FactionId;
+  id: string;
+  name: string;
+  awkCode: string;
+  cooldownMs: number;
+  damageMultiplier: number;
+  healNexusPct?: number;
+  shieldNexusPct?: number;
+  healSquadPct?: number;
+  stunEnemyMs?: number;
+  executeBonusPct?: number;
+  overwhelmCarry?: boolean;
+  description: string;
+}
+
 export interface CrossFactionSynergy {
   id: string;
   name: string;
@@ -72,7 +88,7 @@ export interface CrossFactionSynergy {
 export interface EntityDefinition {
   id: string;
   name: string;
-  awkCode: string | null; // Exact AWK_NNN code, or null for MMO-only champions (renders procedural crest)
+  awkCode: string | null;
   faction: FactionId;
   rarity: CardRarity;
   role: 'Frontline Bulwark' | 'Vanguard Striker' | 'Arcane Weaver' | 'Apex Summon';
@@ -85,6 +101,7 @@ export interface EntityDefinition {
   signatureDesc: string;
   lore: string;
   unlockHint: string;
+  glimmerUnlockCost: number;
 }
 
 export interface RelicDefinition {
@@ -104,47 +121,13 @@ export interface RelicDefinition {
     overwhelmPct?: number;
     lifestealPct?: number;
     spellEchoPct?: number;
-    solarChargeGain?: number;
     OfflineHoursBonus?: number;
   };
   passiveDesc: string;
   lore: string;
+  glimmerBuyCost: number;
   craftSkillLevel?: number;
   craftCost?: Partial<Record<MaterialId, number>> & { glimmer?: number };
-}
-
-export interface RiteDefinition {
-  id: string;
-  name: string;
-  awkCode: string;
-  faction: FactionId;
-  rarity: CardRarity;
-  cooldownMs: number;
-  damageMultiplier: number; // Multiplier of total Squad DPS/ATK dealt as AoE/Boss burst
-  healNexusPct?: number;
-  buffDurationMs?: number;
-  buffAtkPct?: number;
-  solarChargeBonus?: number;
-  description: string;
-  lore: string;
-  unlockSkillLevel?: number;
-}
-
-export interface FlashDefinition {
-  id: string;
-  name: string;
-  awkCode: string;
-  faction: FactionId;
-  rarity: CardRarity;
-  trigger: 'on_crit' | 'on_block' | 'on_low_nexus' | 'on_boss_cast';
-  internalCooldownMs: number;
-  damageMultiplier: number;
-  shieldNexusPct?: number;
-  stunEnemyMs?: number;
-  hasteBurstPct?: number;
-  description: string;
-  lore: string;
-  unlockSkillLevel?: number;
 }
 
 export interface CollectorTuckboxDefinition {
@@ -166,7 +149,7 @@ export interface SkillAction {
   glimmerReward?: number;
   inputs?: Partial<Record<MaterialId, number>>;
   outputs?: Partial<Record<MaterialId, number>>;
-  unlocksItemId?: string; // Relic, Rite, or Flash unlocked/crafted
+  unlocksItemId?: string;
   description: string;
 }
 
@@ -185,7 +168,7 @@ export interface SkillDefinition {
 
 export interface WorldZoneDefinition {
   id: string;
-  index: number; // 0 = Sanctuary Haven, 1..23 = Combat/Expedition Zones
+  index: number;
   name: string;
   tier: 'Hub' | 'Tier I — Faction Bastion' | 'Tier II — Wild Frontier' | 'Tier III — Endgame Realm';
   faction: FactionId;
@@ -261,7 +244,6 @@ export interface ConstellationNodeDefinition {
     | 'global_atk_pct'
     | 'global_glimmer_pct'
     | 'skill_xp_pct'
-    | 'solar_charge_rate'
     | 'overwhelm_trample_pct'
     | 'spell_echo_pct'
     | 'void_execute_pct'
@@ -273,7 +255,19 @@ export interface OwnedEntityState {
   id: string;
   level: number;
   stars: number; // 1..5
-  shards: number;
+  shards: number; // progress toward next Star
+  duplicates: number; // total duplicate card infusions powering up this Entity (+18% each)
+}
+
+export interface PackPullResult {
+  code: string;
+  name: string;
+  faction: FactionId;
+  rarity: 'Common' | 'Uncommon' | 'Rare' | 'Epic';
+  cardType: CardCategory;
+  framedUrl: string;
+  isNew: boolean;
+  duplicateUpgradeLabel: string | null;
 }
 
 export interface SkillProgressState {
@@ -308,7 +302,7 @@ export interface ActiveEnemyState {
 export interface FloatingCombatText {
   id: number;
   text: string;
-  kind: 'damage' | 'crit' | 'heal' | 'glimmer' | 'zenith' | 'echo' | 'overwhelm' | 'lethal';
+  kind: 'damage' | 'crit' | 'heal' | 'glimmer' | 'echo' | 'overwhelm' | 'ability';
   xPct: number;
   yPct: number;
   createdAtMs: number;
@@ -327,7 +321,7 @@ export interface CombatLogEntry {
   id: number;
   timestampMs: number;
   text: string;
-  tone: 'info' | 'crit' | 'boss' | 'loot' | 'zenith' | 'echo' | 'rite';
+  tone: 'info' | 'crit' | 'boss' | 'loot' | 'echo' | 'ability';
 }
 
 export interface ActiveKeystoneRun {
@@ -377,25 +371,22 @@ export interface GameState {
   lifetimeAstralShards: number;
   convergenceCount: number;
   awakeningPacks: number;
+  wavesSinceLastPack: number; // 0..5 -> awards +1 Awakening Pack every 5 waves!
   siegeHonor: number;
 
   // Passive Generators
   glimmerNodeLevel: number;
   sanctuaryShrineLevel: number;
-  moonOwlLevel: number; // 0 = unbonded, 1..10 = Moon Owl XP Familiar rank
+  moonOwlLevel: number;
 
   // Squad & Loadout
   squadSlots: [string | null, string | null, string | null, string | null]; // Slot 0 = Frontline Guard
   equippedRelics: [string | null, string | null];
   sanctuaryRelicId: string | null;
-  equippedRiteId: string | null;
-  equippedFlashId: string | null;
 
   // Ownership & Vault
   ownedEntities: Record<string, OwnedEntityState>;
   ownedRelics: Record<string, number>; // relicId -> rank (1+)
-  unlockedRites: string[];
-  unlockedFlashes: string[];
   collectedAwkCards: Record<string, number>; // AWK_NNN -> count
   unlockedTuckboxes: string[];
 
@@ -410,11 +401,11 @@ export interface GameState {
 
   // World Atlas & Campaign
   currentZoneId: string;
-  currentWave: number; // 1..10 (wave 10 is Zone Boss)
-  highestStageReached: number; // Global stage score across zones for Prestige math
+  currentWave: number; // 1..10
+  highestStageReached: number;
   clearedZones: string[];
   completedChapters: number[]; // 1..10
-  highestKeystoneCleared: Record<string, number>; // cryptId -> keystone tier
+  highestKeystoneCleared: Record<string, number>;
   defeatedOutposts: string[];
   equippedTitle: string;
   unlockedTitles: string[];
@@ -426,12 +417,8 @@ export interface GameState {
   nexusHp: number;
   nexusMaxHp: number;
   nexusShield: number;
-  solarCharge: number; // 0..100 -> triggers Zenith State
-  zenithRemainingMs: number;
-  voidHarvestStacks: number; // Umbri stacks (0..25)
-  overwhelmCarryDamage: number; // Terra trample carry
-  riteCooldownRemainingMs: number;
-  flashCooldownRemainingMs: number;
+  overwhelmCarryDamage: number;
+  factionAbilityCooldowns: Record<FactionId, number>; // 1 ability per faction represented in Squad
   combatUnits: ActiveCombatUnit[];
   activeEnemy: ActiveEnemyState;
   activeKeystone: ActiveKeystoneRun | null;
@@ -447,7 +434,7 @@ export interface GameState {
   nextFloatingId: number;
 
   // Onboarding & Daily Bounties
-  onboardingStep: number; // 0..6 (6 = completed)
+  onboardingStep: number;
   dailyBounties: DailyBountyState[];
 
   // Audio Preferences

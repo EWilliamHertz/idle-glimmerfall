@@ -1,20 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildSquadCombatUnits,
+  buyRelicWithGlimmer,
+  castFactionAbility,
   computeOfflineCatchup,
   createInitialGameState,
   CURRENT_SCHEMA_VERSION,
+  openAwakeningPack,
   performAstralConvergence,
   simulateTick,
+  tapStrikeEnemy,
   TICK_MS,
+  unlockEntityWithGlimmer,
+  WAVES_PER_PACK,
 } from '../engine';
 import {
   canTriggerAstralConvergence,
+  computeEntityCombatStats,
   computePendingAstralShards,
   computeSquadModifiers,
   levelFromSkillXp,
   xpForSkillLevel,
 } from '../math';
+import { ENTITIES_BY_ID } from '../catalog/entities';
 import { exportSaveString, importSaveString, migrateSavePayload } from '../saveSystem';
 import {
   getAllAwkCards,
@@ -23,7 +31,7 @@ import {
   isTuckboxAssetUrl,
 } from '../../utils/blobAssets';
 
-describe('GlimmerFall Idle — Core Deterministic Engine & Universe Math', () => {
+describe('GlimmerFall Idle — Core Deterministic Engine & Almost-a-Hero Loop', () => {
   it('resolves all 322 AWK cards accurately and enforces Legacy Tuckbox Safeguard', () => {
     const cards = getAllAwkCards();
     expect(cards.length).toBe(322);
@@ -36,10 +44,8 @@ describe('GlimmerFall Idle — Core Deterministic Engine & Universe Math', () =>
     );
     expect(getCardPortraitByName('Gaia, The World-Soul')).toContain('AWK_055_art.webp');
     expect(getCardPortraitByName('Chronomancer Sage')).toContain('AWK_306_art.webp');
-    // Unlisted MMO-only champion returns null instead of guessing collector numbers
     expect(getCardPortraitByName('Pyremaster Lucian')).toBeNull();
 
-    // Tuckbox safeguard check
     expect(isTuckboxAssetUrl('https://cdn.example.com/solari_tuckbox_3d.png')).toBe(true);
     expect(
       isTuckboxAssetUrl(
@@ -62,16 +68,26 @@ describe('GlimmerFall Idle — Core Deterministic Engine & Universe Math', () =>
 
   it('activates 2-piece, 4-piece, and 2+2 Cross-Faction Resonance synergies', () => {
     const base = createInitialGameState(1000);
-    // Unlock all 4 squad slots via Combat Mastery Lv.15
     base.skills.combat_mastery = { xp: xpForSkillLevel(15), level: 15 };
     base.ownedEntities = {
       ...base.ownedEntities,
-      dawnblade_templar: { id: 'dawnblade_templar', level: 1, stars: 1, shards: 0 },
-      forest_warden: { id: 'forest_warden', level: 1, stars: 1, shards: 0 },
-      sapling_defender: { id: 'sapling_defender', level: 1, stars: 1, shards: 0 },
+      dawnblade_templar: {
+        id: 'dawnblade_templar',
+        level: 1,
+        stars: 1,
+        shards: 0,
+        duplicates: 0,
+      },
+      forest_warden: { id: 'forest_warden', level: 1, stars: 1, shards: 0, duplicates: 0 },
+      sapling_defender: {
+        id: 'sapling_defender',
+        level: 1,
+        stars: 1,
+        shards: 0,
+        duplicates: 0,
+      },
     };
 
-    // 2 Solari + 2 Terra -> Sun-Grove Harmony
     base.squadSlots = [
       'solari_vanguard',
       'dawnblade_templar',
@@ -84,31 +100,65 @@ describe('GlimmerFall Idle — Core Deterministic Engine & Universe Math', () =>
     expect(mods.factionCounts.Terra).toBe(2);
     expect(mods.activeCrossSynergy?.id).toBe('sun_grove');
     expect(mods.overwhelmCarryPct).toBeGreaterThanOrEqual(55);
-    expect(mods.solarChargePerHitBonus).toBeGreaterThanOrEqual(6);
   });
 
-  it('runs deterministic 100ms ticks, builds Solari Solar Charge, and triggers Zenith State', () => {
+  it('enforces 1 Faction Ability per faction represented in Squad, supports Tap-to-Strike, and awards a Booster Pack every 5 waves', () => {
     let state = createInitialGameState(1000);
-    state.ownedEntities.dawnblade_templar = {
-      id: 'dawnblade_templar',
-      level: 5,
-      stars: 2,
-      shards: 0,
-    };
-    state.squadSlots = ['solari_vanguard', 'dawnblade_templar', null, null];
-    state.combatUnits = buildSquadCombatUnits(state);
-    state.solarCharge = 92;
-    state.nexusHp = 18;
+    const initialEnemyHp = state.activeEnemy.currentHp;
 
-    // Simulate 25 ticks (2.5 seconds) so Solari Vanguard strikes and crosses 100 Solar Charge
-    for (let i = 0; i < 25; i++) {
-      state = simulateTick(state, TICK_MS);
-    }
+    // Tap-to-Strike deals immediate damage
+    state = tapStrikeEnemy(state);
+    expect(state.activeEnemy.currentHp).toBeLessThan(initialEnemyHp);
 
-    expect(state.totalPlayTimeMs).toBe(2500);
-    expect(state.glimmer).toBeGreaterThan(120);
-    expect(state.zenithRemainingMs).toBeGreaterThan(0);
-    expect(state.nexusHp).toBeGreaterThan(18);
+    // Solari Vanguard is in Squad -> Solari ability can cast; Umbri is NOT in Squad -> Umbri ability is blocked
+    const beforeUmbriTry = state.activeEnemy.currentHp;
+    state = castFactionAbility(state, 'Umbri');
+    expect(state.activeEnemy.currentHp).toBe(beforeUmbriTry);
+
+    state = castFactionAbility(state, 'Solari');
+    expect(state.activeEnemy.currentHp).toBeLessThan(beforeUmbriTry);
+    expect(state.factionAbilityCooldowns.Solari).toBeGreaterThan(0);
+
+    // Clearing WAVES_PER_PACK (5) waves awards +1 Awakening Booster Pack
+    state.awakeningPacks = 0;
+    state.wavesSinceLastPack = WAVES_PER_PACK - 1;
+    state.activeEnemy.currentHp = 0;
+    state = simulateTick(state, TICK_MS);
+    expect(state.awakeningPacks).toBe(1);
+    expect(state.wavesSinceLastPack).toBe(0);
+  });
+
+  it('supports direct Glimmer Entity/Relic purchases and Duplicate card power-ups from Booster Packs', () => {
+    let state = createInitialGameState(1000);
+    state.glimmer = 5000;
+
+    // Buy/Unlock an unowned Entity & Relic directly with Glimmer
+    state = unlockEntityWithGlimmer(state, 'voidling_swarm');
+    expect(state.ownedEntities.voidling_swarm).toBeDefined();
+
+    state = buyRelicWithGlimmer(state, 'shadow_cloak');
+    expect(state.ownedRelics.shadow_cloak).toBe(1);
+
+    // Verify duplicate power-up scaling (+18% ATK & HP per duplicate)
+    const mods = computeSquadModifiers(state);
+    const baseStats = computeEntityCombatStats(
+      ENTITIES_BY_ID.solari_vanguard,
+      { id: 'solari_vanguard', level: 1, stars: 1, shards: 0, duplicates: 0 },
+      mods
+    );
+    const dupedStats = computeEntityCombatStats(
+      ENTITIES_BY_ID.solari_vanguard,
+      { id: 'solari_vanguard', level: 1, stars: 1, shards: 0, duplicates: 2 },
+      mods
+    );
+    expect(dupedStats.atk).toBeGreaterThan(baseStats.atk);
+    expect(dupedStats.maxHp).toBeGreaterThan(baseStats.maxHp);
+
+    // Open an Awakening Booster Pack
+    state.awakeningPacks = 1;
+    const packRes = openAwakeningPack(state);
+    expect(packRes.pulls.length).toBe(5);
+    expect(packRes.nextState.awakeningPacks).toBe(0);
   });
 
   it('caps Offline Catch-Up at 12h base and extends up to 24h with Rites & Grove Sanctuary', () => {
@@ -119,7 +169,6 @@ describe('GlimmerFall Idle — Core Deterministic Engine & Universe Math', () =>
       progressMs: 0,
     };
 
-    // Simulate 20 hours offline on a fresh account -> should cap at 12h
     const twentyHoursMs = 20 * 3600 * 1000;
     const baseCatchup = computeOfflineCatchup(state, twentyHoursMs);
     expect(baseCatchup.summary.maxCapHours).toBe(12);
@@ -127,7 +176,6 @@ describe('GlimmerFall Idle — Core Deterministic Engine & Universe Math', () =>
     expect(baseCatchup.summary.glimmerEarned).toBeGreaterThan(500);
     expect(baseCatchup.summary.skillXpEarned).toBeGreaterThan(1000);
 
-    // Upgrade Rites to Lv.99 & equip Grove Sanctuary Relic -> cap reaches 24h!
     const maxedOfflineState = createInitialGameState(1000);
     maxedOfflineState.skills.rites = { xp: xpForSkillLevel(99), level: 99 };
     maxedOfflineState.ownedRelics.grove_sanctuary = 1;
@@ -140,15 +188,16 @@ describe('GlimmerFall Idle — Core Deterministic Engine & Universe Math', () =>
   });
 
   it('calculates Astral Convergence Shards with diminishing returns and preserves permanent meta-progress', () => {
-    let state = createInitialGameState(1000);
+    const state = createInitialGameState(1000);
     expect(canTriggerAstralConvergence(state)).toBe(false);
     expect(computePendingAstralShards(state)).toBe(0);
 
     state.highestStageReached = 75;
     state.completedChapters = [1, 2, 3, 4, 5];
     state.lifetimeGlimmer = 120_000;
-    state.constellationRanks = { verdant_taproot: 2 }; // +4 starting Glimmer Nodes
+    state.constellationRanks = { verdant_taproot: 2 };
     state.collectedAwkCards.AWK_055 = 1;
+    state.combatUnits = buildSquadCombatUnits(state);
 
     expect(canTriggerAstralConvergence(state)).toBe(true);
     const pending = computePendingAstralShards(state);
@@ -159,7 +208,6 @@ describe('GlimmerFall Idle — Core Deterministic Engine & Universe Math', () =>
     expect(converged.convergenceCount).toBe(1);
     expect(converged.currentZoneId).toBe('sanctuary_haven');
     expect(converged.glimmerNodeLevel).toBe(1 + 4);
-    // Preserves Vault Cards & Chapters
     expect(converged.collectedAwkCards.AWK_055).toBe(1);
     expect(converged.completedChapters).toEqual([1, 2, 3, 4, 5]);
   });
