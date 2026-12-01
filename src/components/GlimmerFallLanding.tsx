@@ -83,7 +83,7 @@ export function buildUniverseHref(baseUrl: string, controlMode: ControlMode): st
 }
 
 const ASSETS = {
-  logo: 'https://wqnuijtdmorxprhl.public.blob.vercel-storage.com/glimmerfall/logos/glimmerfall-logo.png',
+  logo: 'https://wqnuijtdmorxprhl.public.blob.vercel-storage.com/glimmerfall/logos/glimmerfall-logo-256.png',
   backdrop:
     'https://wqnuijtdmorxprhl.public.blob.vercel-storage.com/glimmerfall/static/hero_bg-LEXvPiF25DW4GwYAIML7yqFaTveuiz.png',
   factions: [
@@ -346,10 +346,14 @@ export default function GlimmerFallLanding({ siteId, onEnterGame }: GlimmerFallL
             <img
               src={ASSETS.logo}
               alt="GlimmerFall"
-              className="mb-4 w-64 sm:w-80 md:w-96 object-contain drop-shadow-[0_0_30px_rgba(242,169,0,0.28)]"
+              className="mb-3 w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-[0_0_28px_rgba(242,169,0,0.34)]"
             />
 
-            <p className="mb-8 text-xs sm:text-sm uppercase tracking-[0.28em] text-[#F2A900]/90 font-medium">
+            <h1 className="font-display text-3xl sm:text-5xl font-black tracking-[0.14em] text-white mb-2">
+              GLIMMER<span className="text-[#F2A900]">FALL</span>
+            </h1>
+
+            <p className="mb-7 text-xs sm:text-sm uppercase tracking-[0.28em] text-[#F2A900]/90 font-medium">
               One Fractured Nexus · Six Worlds
             </p>
 
