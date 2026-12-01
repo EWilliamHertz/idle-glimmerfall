@@ -5,9 +5,12 @@ import type { GameState, MobileTabId } from '../types/game';
 import { OFFICIAL_LOGOS } from '../utils/blobAssets';
 import { formatNumber } from '../utils/format';
 import { GlimmerCrystalIcon } from './GlimmerCrystalIcon';
+import { NexusSwitcherButton, type ControlMode } from './GlimmerFallLanding';
 
 interface TopHudBarProps {
   state: GameState;
+  controlMode?: ControlMode;
+  onChangeControlMode?: (mode: ControlMode) => void;
   onToggleMute: () => void;
   onOpenSystemModal: () => void;
   onSelectTab: (tab: MobileTabId) => void;
@@ -15,6 +18,8 @@ interface TopHudBarProps {
 
 export const TopHudBar: React.FC<TopHudBarProps> = ({
   state,
+  controlMode,
+  onChangeControlMode,
   onToggleMute,
   onOpenSystemModal,
   onSelectTab,
@@ -84,6 +89,13 @@ export const TopHudBar: React.FC<TopHudBarProps> = ({
             <span className="font-mono font-bold text-xs">{state.awakeningPacks}</span>
           </button>
         )}
+
+        {/* Universe Network Switcher */}
+        <NexusSwitcherButton
+          currentSiteId="idle"
+          controlMode={controlMode}
+          onChangeControlMode={onChangeControlMode}
+        />
 
         {/* Audio Mute Toggle */}
         <button

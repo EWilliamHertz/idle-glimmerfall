@@ -10,6 +10,12 @@ import { SkillsTab } from './components/SkillsTab';
 import { SquadTab } from './components/SquadTab';
 import { SystemModal } from './components/SystemModal';
 import { TopHudBar } from './components/TopHudBar';
+import GlimmerFallLanding, {
+  type ControlMode,
+  type LaunchConfig,
+  readUniverseControlMode,
+  writeUniverseControlMode,
+} from './components/GlimmerFallLanding';
 import { LYRA_ONBOARDING_STEPS } from './game/catalog/chapters';
 import { MYTHIC_CRYPTS, WORLD_ZONES_BY_ID } from './game/catalog/worldAtlas';
 import {
@@ -78,6 +84,16 @@ export const App: React.FC = () => {
     return { initialState: loaded.state, offlineSummary: null };
   });
 
+  const [showPortal, setShowPortal] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const p = new URLSearchParams(window.location.search);
+      return p.get('autostart') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const [controlMode, setControlMode] = useState<ControlMode>(readUniverseControlMode);
   const [state, setState] = useState<GameState>(boot.initialState);
   const [offlineSummary, setOfflineSummary] = useState<OfflineSummary | null>(boot.offlineSummary);
   const [activeTab, setActiveTab] = useState<MobileTabId>('battle');
@@ -238,10 +254,47 @@ export const App: React.FC = () => {
     setState((prev) => performAstralConvergence(prev));
   }, []);
 
+  useEffect(() => {
+    if (controlMode !== 'equipment' || showPortal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const map: Record<string, MobileTabId> = {
+        Digit1: 'battle',
+        Digit2: 'squad',
+        Digit3: 'skills',
+        Digit4: 'sanctuary',
+        Digit5: 'codex',
+      };
+      const nextTab = map[e.code];
+      if (nextTab) setActiveTab(nextTab);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [controlMode, showPortal]);
+
+  const handleEnterFromPortal = useCallback((config: LaunchConfig) => {
+    setControlMode(config.controlMode);
+    writeUniverseControlMode(config.controlMode);
+    setState((prev) => ({ ...prev, audioMuted: !config.audioEnabled }));
+    if (config.audioEnabled) {
+      audioController.unlockOnUserGesture();
+    }
+    setShowPortal(false);
+  }, []);
+
+  if (showPortal) {
+    return <GlimmerFallLanding siteId="idle" onEnterGame={handleEnterFromPortal} />;
+  }
+
   return (
     <div className="h-[100dvh] w-full flex flex-col bg-nexus-void text-slate-100 overflow-hidden">
       <TopHudBar
         state={state}
+        controlMode={controlMode}
+        onChangeControlMode={(m) => {
+          setControlMode(m);
+          writeUniverseControlMode(m);
+        }}
         onToggleMute={() => setState((s) => ({ ...s, audioMuted: !s.audioMuted }))}
         onOpenSystemModal={() => setShowSystemModal(true)}
         onSelectTab={setActiveTab}
