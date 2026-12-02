@@ -46,6 +46,7 @@ import {
   type SiegeBattleReport,
 } from './game/engine';
 import { loadStateFromStorage, saveStateToStorage } from './game/saveSystem';
+import { GlimmerPassWidget } from './components/GlimmerPassWidget';
 import type {
   FactionId,
   GameState,
@@ -513,6 +514,20 @@ export const App: React.FC = () => {
           }
         />
       )}
+      <GlimmerPassWidget
+        state={state}
+        onGrantGlimmer={(amount) =>
+          setState((s) => ({
+            ...s,
+            glimmer: s.glimmer + amount,
+            lifetimeGlimmer: s.lifetimeGlimmer + amount,
+          }))
+        }
+        onLoadCloudState={(loaded) => {
+          setState(loaded);
+          saveStateToStorage(loaded, Date.now());
+        }}
+      />
     </div>
   );
 };
