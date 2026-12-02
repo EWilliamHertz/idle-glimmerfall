@@ -2,7 +2,7 @@
   "name": "glimmerfall-idle",
   "private": true,
   "version": "1.0.0",
-  "description": "GlimmerFall Idle — Flagship Mobile-First Web Idle RPG in the Canonical GlimmerFall Universe (idle.glimmerfall.online)",
+  "description": "GlimmerFall Idle \u2014 Flagship Mobile-First Web Idle RPG in the Canonical GlimmerFall Universe (idle.glimmerfall.online)",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -17,7 +17,8 @@
     "framer-motion": "^11.15.0",
     "lucide-react": "^0.469.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "firebase": "^11.4.0"
   },
   "devDependencies": {
     "@types/node": "^20.17.10",
