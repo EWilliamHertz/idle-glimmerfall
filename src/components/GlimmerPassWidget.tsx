@@ -29,8 +29,11 @@ const CANONICAL_QUESTS = [
 
 export interface GlimmerPassWidgetProps {
   hidden?: boolean;
+  state?: unknown;
   saveState?: unknown;
   onLoadCloudSave?: (state: unknown) => void;
+  onLoadCloudState?: (loaded: any) => void;
+  onGrantGlimmer?: (amount: number) => void;
   onGlimmerGrant?: (amount: number) => void;
 }
 
