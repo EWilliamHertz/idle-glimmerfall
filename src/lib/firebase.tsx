@@ -21,13 +21,143 @@ import {
   doc,
   setDoc,
   getDoc,
+  getDocs,
   collection,
+  query,
+  orderBy,
+  limit,
   onSnapshot,
   serverTimestamp,
   increment,
 } from "firebase/firestore";
 
 export type WorldId = "tcg" | "mmorpg" | "manga" | "idle" | "crypts" | "jrpg";
+
+export interface CountryOption {
+  code: string;
+  name: string;
+  flag: string;
+}
+
+export const COUNTRIES: CountryOption[] = [
+  { code: "GLOBAL", name: "International", flag: "🌍" },
+  { code: "SE", name: "Sweden", flag: "🇸🇪" },
+  { code: "US", name: "United States", flag: "🇺🇸" },
+  { code: "GB", name: "United Kingdom", flag: "🇬🇧" },
+  { code: "DE", name: "Germany", flag: "🇩🇪" },
+  { code: "FR", name: "France", flag: "🇫🇷" },
+  { code: "CA", name: "Canada", flag: "🇨🇦" },
+  { code: "AU", name: "Australia", flag: "🇦🇺" },
+  { code: "JP", name: "Japan", flag: "🇯🇵" },
+  { code: "KR", name: "South Korea", flag: "🇰🇷" },
+  { code: "NO", name: "Norway", flag: "🇳🇴" },
+  { code: "DK", name: "Denmark", flag: "🇩🇰" },
+  { code: "FI", name: "Finland", flag: "🇫🇮" },
+  { code: "NL", name: "Netherlands", flag: "🇳🇱" },
+  { code: "PL", name: "Poland", flag: "🇵🇱" },
+  { code: "BR", name: "Brazil", flag: "🇧🇷" },
+  { code: "ES", name: "Spain", flag: "🇪🇸" },
+  { code: "IT", name: "Italy", flag: "🇮🇹" },
+];
+
+export const COUNTRY_MAP: Record<string, CountryOption> = Object.fromEntries(
+  COUNTRIES.map((c) => [c.code, c])
+);
+
+export function getCountryMeta(code?: string): CountryOption {
+  const upper = String(code || "GLOBAL").toUpperCase();
+  return COUNTRY_MAP[upper] || COUNTRY_MAP.GLOBAL;
+}
+
+export function detectDefaultCountry(): string {
+  try {
+    const saved = localStorage.getItem("gf_country_code");
+    if (saved && COUNTRY_MAP[saved.toUpperCase()]) return saved.toUpperCase();
+    const lang = (navigator.language || navigator.languages?.[0] || "").toUpperCase();
+    const region = lang.includes("-") ? lang.split("-").pop() || "" : "";
+    if (region && COUNTRY_MAP[region]) return region;
+  } catch {
+    // Ignore storage errors
+  }
+  return "GLOBAL";
+}
+
+export function saveCountryCode(code: string): string {
+  const upper = String(code || "GLOBAL").toUpperCase();
+  const safe = COUNTRY_MAP[upper] ? upper : "GLOBAL";
+  try {
+    localStorage.setItem("gf_country_code", safe);
+  } catch {
+    // Ignore storage errors
+  }
+  return safe;
+}
+
+export interface IdleAchievementMeta {
+  id: string;
+  title: string;
+  description: string;
+  points: number;
+  tier: "gold" | "mythic";
+  icon: string;
+}
+
+export const IDLE_ACHIEVEMENTS: Record<string, IdleAchievementMeta> = {
+  idle_first_skill_50: {
+    id: "idle_first_skill_50",
+    title: "First Level 50 Skill",
+    description: "Train any Idle discipline to Level 50.",
+    points: 50,
+    tier: "gold",
+    icon: "⚒️",
+  },
+  idle_first_skill_99: {
+    id: "idle_first_skill_99",
+    title: "First Level 99 Mastery",
+    description: "Achieve Level 99 Mastery in any Idle skill.",
+    points: 150,
+    tier: "mythic",
+    icon: "👑",
+  },
+  idle_first_convergence: {
+    id: "idle_first_convergence",
+    title: "First Astral Convergence",
+    description: "Complete your first Astral Convergence prestige.",
+    points: 100,
+    tier: "gold",
+    icon: "✨",
+  },
+  idle_four_faction_squad: {
+    id: "idle_four_faction_squad",
+    title: "4-Faction Full Squad",
+    description: "Deploy Solari, Umbri, Terra, and Aether champions together.",
+    points: 75,
+    tier: "gold",
+    icon: "🛡️",
+  },
+};
+
+export interface IdleLeaderboardEntry {
+  uid: string;
+  displayName: string;
+  countryCode: string;
+  totalSkillLevel: number;
+  convergenceCount: number;
+  glimmerPerSec: number;
+  highestStage: number;
+  score: number;
+}
+
+export function computeIdleScore(params: {
+  totalSkillLevel: number;
+  convergenceCount: number;
+  glimmerPerSec: number;
+}): number {
+  const skills = Math.max(0, Number(params.totalSkillLevel) || 0);
+  const conv = Math.max(0, Number(params.convergenceCount) || 0);
+  const gps = Math.max(0, Number(params.glimmerPerSec) || 0);
+  return Math.round(skills * 25 + conv * 1500 + Math.round(gps * 10));
+}
 
 const PASS_SESSION_ENDPOINT = "https://www.glimmerfall.online/api/firebase/session";
 
@@ -87,6 +217,7 @@ async function syncBackendSessionCookie(user: User | null): Promise<void> {
 export async function ensureUserProfile(user: User, worldId: WorldId) {
   const userRef = doc(db, "users", user.uid);
   const snap = await getDoc(userRef);
+  const countryCode = detectDefaultCountry();
   const baseFields = {
     displayName: user.displayName || user.email?.split("@")[0] || "Nexus Wanderer",
     email: user.email || "",
@@ -100,6 +231,7 @@ export async function ensureUserProfile(user: User, worldId: WorldId) {
       userRef,
       {
         ...baseFields,
+        countryCode,
         globalLevel: 1,
         totalXP: 0,
         currencies: { glimmer: 0, shards: 0 },
@@ -108,13 +240,99 @@ export async function ensureUserProfile(user: User, worldId: WorldId) {
       { merge: true }
     );
   } else {
-    await setDoc(userRef, baseFields, { merge: true });
+    const existing = snap.data();
+    await setDoc(
+      userRef,
+      {
+        ...baseFields,
+        ...(existing?.countryCode ? {} : { countryCode }),
+      },
+      { merge: true }
+    );
   }
   return userRef;
 }
 
+export async function publishIdleLeaderboard(entry: {
+  displayName?: string;
+  countryCode?: string;
+  totalSkillLevel: number;
+  convergenceCount: number;
+  glimmerPerSec: number;
+  highestStage?: number;
+}): Promise<IdleLeaderboardEntry | null> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return null;
+
+  const safeCountry = saveCountryCode(entry.countryCode || detectDefaultCountry());
+  const safeName = String(
+    entry.displayName || user.displayName || user.email?.split("@")[0] || "Astral Steward"
+  ).slice(0, 32);
+  const totalSkillLevel = Math.max(1, Math.round(Number(entry.totalSkillLevel) || 1));
+  const convergenceCount = Math.max(0, Math.round(Number(entry.convergenceCount) || 0));
+  const glimmerPerSec = Math.max(0, Math.round((Number(entry.glimmerPerSec) || 0) * 10) / 10);
+  const highestStage = Math.max(1, Math.round(Number(entry.highestStage) || 1));
+  const score = computeIdleScore({ totalSkillLevel, convergenceCount, glimmerPerSec });
+
+  const payload = {
+    uid: user.uid,
+    displayName: safeName,
+    countryCode: safeCountry,
+    totalSkillLevel,
+    convergenceCount,
+    glimmerPerSec,
+    highestStage,
+    score,
+    worldId: "idle",
+    updatedAt: serverTimestamp(),
+  };
+
+  await setDoc(doc(db, "worlds", "idle", "leaderboards", user.uid), payload, { merge: true });
+  await setDoc(
+    doc(db, "users", user.uid),
+    { countryCode: safeCountry, lastSeenWorld: "idle", updatedAt: serverTimestamp() },
+    { merge: true }
+  );
+
+  return {
+    uid: user.uid,
+    displayName: safeName,
+    countryCode: safeCountry,
+    totalSkillLevel,
+    convergenceCount,
+    glimmerPerSec,
+    highestStage,
+    score,
+  };
+}
+
+export async function fetchIdleLeaderboard(limitCount = 50): Promise<IdleLeaderboardEntry[]> {
+  const q = query(
+    collection(db, "worlds", "idle", "leaderboards"),
+    orderBy("score", "desc"),
+    limit(Math.min(100, Math.max(1, Number(limitCount) || 50)))
+  );
+  const snap = await getDocs(q);
+  const rows: IdleLeaderboardEntry[] = [];
+  snap.forEach((docSnap) => {
+    const d = docSnap.data() || {};
+    rows.push({
+      uid: String(d.uid || docSnap.id),
+      displayName: String(d.displayName || "Astral Steward"),
+      countryCode: String(d.countryCode || "GLOBAL").toUpperCase(),
+      totalSkillLevel: Number(d.totalSkillLevel || 7),
+      convergenceCount: Number(d.convergenceCount || 0),
+      glimmerPerSec: Number(d.glimmerPerSec || 0),
+      highestStage: Number(d.highestStage || 1),
+      score: Number(d.score || 0),
+    });
+  });
+  return rows;
+}
+
 export interface AchievementInput {
   title: string;
+  description?: string;
   worldId?: WorldId;
   tier?: string;
   points?: number;
@@ -123,6 +341,7 @@ export interface AchievementInput {
 export interface FirebaseAuthContextValue {
   firebaseUser: User | null;
   profile: Record<string, unknown> | null;
+  worldStats: Record<string, unknown> | null;
   quests: Record<string, Record<string, unknown>>;
   achievements: Record<string, Record<string, unknown>>;
   loading: boolean;
@@ -135,7 +354,7 @@ export interface FirebaseAuthContextValue {
   resendVerificationEmail: () => Promise<void>;
   refreshVerificationStatus: () => Promise<boolean>;
   signOutFirebase: () => Promise<void>;
-  unlockAchievement: (achievementId: string, data: AchievementInput) => Promise<void>;
+  unlockAchievement: (achievementId: string, data: AchievementInput) => Promise<boolean>;
   updateQuestProgress: (questId: string, progress: number, target?: number, wId?: WorldId) => Promise<void>;
   completeQuest: (questId: string, wId?: WorldId, rewardGlimmer?: number) => Promise<void>;
   updateWorldStats: (stats: Record<string, unknown>, wId?: WorldId) => Promise<void>;
@@ -149,6 +368,7 @@ export const FirebaseAuthProvider: React.FC<{ children: React.ReactNode; worldId
 }) => {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Record<string, unknown> | null>(null);
+  const [worldStats, setWorldStats] = useState<Record<string, unknown> | null>(null);
   const [quests, setQuests] = useState<Record<string, Record<string, unknown>>>({});
   const [achievements, setAchievements] = useState<Record<string, Record<string, unknown>>>({});
   const [loading, setLoading] = useState(true);
@@ -170,11 +390,13 @@ export const FirebaseAuthProvider: React.FC<{ children: React.ReactNode; worldId
 
   useEffect(() => {
     let unsubProfile: (() => void) | null = null;
+    let unsubWorldStats: (() => void) | null = null;
     let unsubQuests: (() => void) | null = null;
     let unsubAch: (() => void) | null = null;
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       unsubProfile?.();
+      unsubWorldStats?.();
       unsubQuests?.();
       unsubAch?.();
 
@@ -183,6 +405,7 @@ export const FirebaseAuthProvider: React.FC<{ children: React.ReactNode; worldId
 
       if (!user) {
         setProfile(null);
+        setWorldStats(null);
         setQuests({});
         setAchievements({});
         setSharedSessionHint(null);
@@ -198,6 +421,11 @@ export const FirebaseAuthProvider: React.FC<{ children: React.ReactNode; worldId
       unsubProfile = onSnapshot(
         doc(db, "users", user.uid),
         (snap) => setProfile(snap.exists() ? (snap.data() as Record<string, unknown>) : null),
+        () => {}
+      );
+      unsubWorldStats = onSnapshot(
+        doc(db, "users", user.uid, "stats", worldId),
+        (snap) => setWorldStats(snap.exists() ? (snap.data() as Record<string, unknown>) : null),
         () => {}
       );
       unsubQuests = onSnapshot(
@@ -227,6 +455,7 @@ export const FirebaseAuthProvider: React.FC<{ children: React.ReactNode; worldId
     return () => {
       unsubAuth();
       unsubProfile?.();
+      unsubWorldStats?.();
       unsubQuests?.();
       unsubAch?.();
     };
@@ -292,19 +521,26 @@ export const FirebaseAuthProvider: React.FC<{ children: React.ReactNode; worldId
   }, []);
 
   const unlockAchievement = useCallback(
-    async (achievementId: string, data: AchievementInput) => {
+    async (achievementId: string, data: AchievementInput): Promise<boolean> => {
       const uid = auth.currentUser?.uid;
       if (!uid || !auth.currentUser?.emailVerified) {
-        throw new Error("Please verify your email address before unlocking achievements.");
+        return false;
       }
+      const achRef = doc(db, "users", uid, "achievements", achievementId);
+      const existing = await getDoc(achRef);
+      if (existing.exists()) {
+        return false;
+      }
+      const points = Number(data.points ?? 25);
       await setDoc(
-        doc(db, "users", uid, "achievements", achievementId),
+        achRef,
         {
           achievementId,
           title: data.title,
+          description: data.description || "",
           worldId: data.worldId || worldId,
           tier: data.tier || "gold",
-          points: Number(data.points ?? 25),
+          points,
           unlockedAt: serverTimestamp(),
         },
         { merge: true }
@@ -312,12 +548,13 @@ export const FirebaseAuthProvider: React.FC<{ children: React.ReactNode; worldId
       await setDoc(
         doc(db, "users", uid),
         {
-          totalXP: increment(Number(data.points ?? 25)),
+          totalXP: increment(points),
           lastSeenWorld: data.worldId || worldId,
           updatedAt: serverTimestamp(),
         },
         { merge: true }
       );
+      return true;
     },
     [worldId]
   );
@@ -403,6 +640,7 @@ export const FirebaseAuthProvider: React.FC<{ children: React.ReactNode; worldId
       value={{
         firebaseUser,
         profile,
+        worldStats,
         quests,
         achievements,
         loading,
