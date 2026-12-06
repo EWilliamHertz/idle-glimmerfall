@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 
-export type SiteId = 'tcg' | 'idle' | 'manga' | 'mmorpg' | 'jrpg' | 'crypts';
+export type SiteId = 'tcg' | 'idle' | 'manga' | 'mmorpg' | 'jrpg' | 'crypts' | 'wiki';
 export type ControlMode = 'equipment' | 'touch';
 
 export interface LaunchConfig {
@@ -196,15 +196,29 @@ export const UNIVERSE_SITES: UniverseSiteDef[] = [
     equipmentDesc: 'Keyboard movement & mouse-driven menus. Hides on-screen Touch D-Pad.',
     touchDesc: 'On-screen Touch D-Pad & tap-to-target tactical menus.',
   },
+  {
+    id: 'wiki',
+    label: 'GlimmerFall Wiki',
+    tag: 'WIKI & CODEX',
+    badge: 'CODEX · LORE',
+    accent: '#F4E3B8',
+    visualType: 'art',
+    thumb: 'https://wiki.glimmerfall.online/images/codex-plate.jpg',
+    url: 'https://wiki.glimmerfall.online',
+    description: 'Official universe encyclopedia & Codex: Covenants, 151 Entity dossiers, 322-card Oracle, Manga archive, and Master Realm OST.',
+    equipmentDesc: 'Desktop multi-column Codex layout, instant Ctrl+K search palette, and full Oracle filter tables.',
+    touchDesc: 'Slide-out mobile Codex navigation, tap-to-search palette, and responsive lore dossiers.',
+  },
 ];
 
 const TWIN_CHEVRON_LAYOUT: { id: SiteId; slotClass: string }[] = [
-  { id: 'mmorpg', slotClass: 'gfp-slot-up-wing' },
-  { id: 'tcg', slotClass: 'gfp-slot-up-peak' },
-  { id: 'manga', slotClass: 'gfp-slot-up-wing' },
-  { id: 'idle', slotClass: 'gfp-slot-down-wing' },
-  { id: 'crypts', slotClass: 'gfp-slot-down-valley' },
-  { id: 'jrpg', slotClass: 'gfp-slot-down-wing' },
+  { id: 'mmorpg', slotClass: 'gfp-slot-up-wing gfp-r1c1' },
+  { id: 'tcg', slotClass: 'gfp-slot-up-peak gfp-r1c2' },
+  { id: 'manga', slotClass: 'gfp-slot-up-wing gfp-r1c3' },
+  { id: 'wiki', slotClass: 'gfp-slot-center gfp-r2c2' },
+  { id: 'idle', slotClass: 'gfp-slot-down-wing gfp-r3c1' },
+  { id: 'crypts', slotClass: 'gfp-slot-down-valley gfp-r3c2' },
+  { id: 'jrpg', slotClass: 'gfp-slot-down-wing gfp-r3c3' },
 ];
 
 const TWIN_CHEVRON_CSS = `
@@ -258,13 +272,25 @@ const TWIN_CHEVRON_CSS = `
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     column-gap: 12px;
-    row-gap: 34px;
+    row-gap: 12px;
     align-items: stretch;
   }
+  .gfp-r1c1 { grid-area: 1 / 1; }
+  .gfp-r1c2 { grid-area: 1 / 2; }
+  .gfp-r1c3 { grid-area: 1 / 3; }
+  .gfp-r2c2 { grid-area: 2 / 2; }
+  .gfp-r3c1 { grid-area: 3 / 1; }
+  .gfp-r3c2 { grid-area: 3 / 2; }
+  .gfp-r3c3 { grid-area: 3 / 3; }
   .gfp-slot-up-peak { transform: translateY(-12px); }
   .gfp-slot-up-wing { transform: translateY(10px); }
+  .gfp-slot-center { margin: -8px 0; }
   .gfp-slot-down-wing { transform: translateY(-10px); }
   .gfp-slot-down-valley { transform: translateY(12px); }
+  .gfp-world-card.is-wiki {
+    border-color: rgba(244, 227, 184, 0.42);
+    background: linear-gradient(180deg, rgba(212, 178, 115, 0.12), rgba(11, 14, 23, 0.93));
+  }
   .gfp-world-card {
     display: flex;
     flex-direction: column;
@@ -468,9 +494,10 @@ const TWIN_CHEVRON_CSS = `
   }
   @media (max-width: 639px) {
     .gfp-chevron-stage { padding: 10px 0 12px; }
-    .gfp-chevron-grid { column-gap: 7px; row-gap: 22px; }
+    .gfp-chevron-grid { column-gap: 7px; row-gap: 8px; }
     .gfp-slot-up-peak { transform: translateY(-7px); }
     .gfp-slot-up-wing { transform: translateY(5px); }
+    .gfp-slot-center { margin: -4px 0; }
     .gfp-slot-down-wing { transform: translateY(-5px); }
     .gfp-slot-down-valley { transform: translateY(7px); }
     .gfp-art-box { height: 64px; }
@@ -595,7 +622,7 @@ export const NexusSwitcherButton: React.FC<{
               <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-4 mb-4">
                 <div>
                   <p className="text-[11px] uppercase tracking-[0.22em] text-amber-300 font-semibold">
-                    One Fractured Nexus · Six Worlds
+                    One Fractured Nexus · Seven Worlds
                   </p>
                   <h3 className="font-display text-lg sm:text-xl font-bold text-white mt-0.5">
                     GlimmerFall Universe Network
@@ -660,6 +687,10 @@ export const NexusSwitcherButton: React.FC<{
                         isCurrent
                           ? 'border-amber-400/65 bg-amber-400/10'
                           : 'border-white/10 bg-white/[0.025] hover:border-amber-400/50'
+                      } ${
+                        site.id === 'wiki' && UNIVERSE_SITES.length === 7
+                          ? 'sm:col-span-2 sm:w-[calc(50%-0.375rem)] sm:mx-auto lg:col-span-1 lg:w-full lg:mx-0 lg:col-start-2'
+                          : ''
                       }`}
                     >
                       <RealmVisualPreview site={site} />
@@ -749,7 +780,7 @@ export default function GlimmerFallLanding({ siteId, onEnterGame }: GlimmerFallL
               </h1>
 
               <p className="mb-4 text-[11px] sm:text-xs uppercase tracking-[0.28em] text-[#F2A900]/90 font-medium">
-                One Fractured Nexus · Six Worlds
+                One Fractured Nexus · Seven Worlds
               </p>
 
               <motion.button
@@ -768,25 +799,22 @@ export default function GlimmerFallLanding({ siteId, onEnterGame }: GlimmerFallL
                   GlimmerFall Universe Network
                 </p>
                 <div className="gfp-chevron-stage">
-                  <svg className="gfp-chevron-lines" viewBox="0 0 600 320" preserveAspectRatio="none" aria-hidden="true">
+                  <svg className="gfp-chevron-lines" viewBox="0 0 600 520" preserveAspectRatio="none" aria-hidden="true">
                     <polyline
-                      points="95,92 300,50 505,92"
+                      points="95,135 300,80 505,135"
                       fill="none"
                       stroke="rgba(242,169,0,0.34)"
                       strokeWidth="1.5"
                       strokeDasharray="4 4"
                     />
                     <polyline
-                      points="95,228 300,270 505,228"
+                      points="95,385 300,440 505,385"
                       fill="none"
                       stroke="rgba(242,169,0,0.34)"
                       strokeWidth="1.5"
                       strokeDasharray="4 4"
                     />
                   </svg>
-                  <div className="gfp-chevron-center-gem" aria-hidden="true">
-                    ✦
-                  </div>
                   <div className="gfp-chevron-grid">
                     {TWIN_CHEVRON_LAYOUT.map(({ id, slotClass }) => {
                       const site = UNIVERSE_SITES.find((s) => s.id === id);
@@ -802,7 +830,7 @@ export default function GlimmerFallLanding({ siteId, onEnterGame }: GlimmerFallL
                                 setStep('screen2');
                               }
                             }}
-                            className={`gfp-world-card ${isCurrent ? 'is-active' : ''}`}
+                            className={`gfp-world-card ${isCurrent ? 'is-active' : ''} ${site.id === 'wiki' ? 'is-wiki' : ''}`}
                           >
                             <RealmVisualPreview site={site} />
                             <div className="gfp-card-meta">
