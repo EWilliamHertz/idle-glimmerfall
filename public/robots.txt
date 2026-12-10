@@ -1,0 +1,5 @@
+# GlimmerFall Idle — https://www.idle.glimmerfall.online
+User-agent: *
+Allow: /
+
+Sitemap: https://www.idle.glimmerfall.online/sitemap.xml
